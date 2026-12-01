@@ -9,6 +9,43 @@
 
 ---
 
+## 3.11.1 修复：3.11.0 会让 DSH 起不来（启动期致命错误）
+
+现象（用户报的）：装完 3.11.0 再打开 DSH，起不来；把 `app.asar` 还原成未打补丁也照样起不来；
+最后只能清空 DSH 设置才进得来，所有插件全被禁用。
+
+原因：**我写的第九个组件 `session-delete` 的 `client.js` 少了最后一行 `return module.exports;`**。
+
+客户端模块的约定是 `window.__ModuleLoader__.load({ id, factory })`，**factory 的返回值就是模块**。
+没有返回值 → 模块是 `undefined` → cordis 在 `plugin(undefined)` 处抛
+`invalid plugin, expect function or object with an "apply" method, received undefined`
+（`vendor/cordis/src/registry.ts:319`）。这条错误发生在**启动期**，于是整个应用打不开。
+
+为什么当时没测出来：`node --check` 只检查语法，看不出「返回值对不对」；我也只验了补丁与删除逻辑，
+没有把组件当作一个「要交给 cordis 的模块」加载一遍。
+
+排查过程（下次可直接复用）：
+
+1. DSH 自己会把致命错误写进 `%APPDATA%\@deepseek-ai\dsh-desktop\logs\crash-*-web-boot.log` —— 没有截图也能拿到原文；
+2. 日志里两次崩溃行号差 18，且一次打了补丁、一次还原过补丁 → **说明与 `app.asar` 补丁无关**；
+3. 真正的位置在渲染进程（`index-*.js` 的 loader），主进程那行只是 `reportFatal` 的记录点；
+4. 对照同仓库其它组件 `client.js` 的结尾，发现少了 `return module.exports;`。
+
+做法：
+
+- 补上 `return module.exports;`；
+- **整个 factory 包 try/catch**：将来再被改坏，最多降级成「没有垃圾桶」，绝不再拖垮启动；
+- `apply` 内部也包 try/catch（启动期代码，装饰失败不该影响应用打开）；
+- **没有桌面壳补丁时什么都不做**（不插按钮、也不藏归档）——否则等于把能用的「归档」换成一颗灰按钮；
+- 新增 `test/client-modules.mjs`：把九个组件的 `client.js` 在假 `window.__ModuleLoader__` 里真跑一遍，
+  断言「factory 返回对象、apply 可调用、id 与包名一致、inject 是字符串数组」；CI 静态 job 里也跑；
+- 该测试做过反向验证：删掉 `return` 就报
+  `✘ session-delete: factory 返回了模块对象（漏写 return module.exports 会让 DSH 起不来）`。
+
+恢复方式（用户侧）：装 3.11.1 覆盖 3.11.0；若仍打不开，退回 3.10.2（八组件、已知可用）。
+
+---
+
 ## 3.11.0 新增：第九个组件 `session-delete` —— 会话删得掉
 
 现象（用户提的）：会话行只有「归档」。归档不释放磁盘，而且还要在「全部对话（显示已归档）」里继续躺着；

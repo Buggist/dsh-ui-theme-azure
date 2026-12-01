@@ -54,6 +54,9 @@ jobs:
       - name: 删除会话的注入代码（跑真 fs，验三重校验）
         run: node test/session-delete-patch.mjs
 
+      - name: 九个组件的客户端半都能作为插件加载（守 return module.exports）
+        run: node test/client-modules.mjs
+
       - name: cordis.patch.yml 的行与组件一致
         run: |
           set -euo pipefail

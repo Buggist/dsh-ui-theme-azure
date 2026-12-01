@@ -28,6 +28,9 @@
 window.__ModuleLoader__.load({
 	id: "dsh-ui-theme-azure-session-delete",
 	factory: (require) => {
+		// 整个模块包在 try/catch 里：只要还返回一个带 apply 的对象，最坏情况就是「没有垃圾桶」，
+		// 绝不会再像 3.11.0 那样把 DSH 挡在启动之外。
+		try {
 		var module = { exports: {} };
 		var exports = module.exports;
 		Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
@@ -36,7 +39,7 @@ window.__ModuleLoader__.load({
 		const PLUGIN_ID = "dsh-ui-theme-azure-session-delete";
 
 		/** 诊断里记的版本号（tools/release.mjs 会跟着发版一起改）。 */
-		const VERSION = "3.11.0";
+		const VERSION = "3.11.1";
 
 		const STYLE_ID = "dsh-session-delete-style";
 		const BTN_ATTR = "data-dsh-session-delete";
@@ -350,6 +353,9 @@ html[data-theme="dark"] [${BTN_ATTR}], [data-theme="dark"] [${BTN_ATTR}] { color
 
 		/** 把某一行的归档按钮换成垃圾桶；找不到归档按钮就追加到动作区末尾。 */
 		function decorate(row) {
+			// 没有桌面壳补丁就**什么都不做**：不插按钮、也不藏归档。
+			// 否则等于把「归档」这颗能用的按钮换成一颗灰的，净损失一个功能。
+			if (!bridgeAvailable()) return;
 			const key = row.getAttribute("data-row-key");
 			if (key === null || !key.startsWith("session:")) return;
 			const sessionId = key.slice("session:".length);
@@ -386,25 +392,58 @@ html[data-theme="dark"] [${BTN_ATTR}], [data-theme="dark"] [${BTN_ATTR}] { color
 			scanTimer = window.setTimeout(scan, 120);
 		}
 
+		/**
+		 * 装配入口。整段包在 try/catch 里：这是**启动期**代码，抛出去会让整行失败，
+		 * 严重时（比如再犯 3.11.0 那个「没返回 exports」的错）会把 DSH 直接挡在启动之外。
+		 * 装饰失败最多是没有垃圾桶，绝不能连累应用打开。
+		 */
 		function apply(ctx) {
-			ctxRef = ctx;
-			loadUi();
-			bindWorkspaces();
+			try {
+				ctxRef = ctx;
+				loadUi();
+				bindWorkspaces();
 
-			if (document.getElementById(STYLE_ID) === null) {
-				const style = document.createElement("style");
-				style.id = STYLE_ID;
-				style.textContent = CSS;
-				document.head.appendChild(style);
+				if (document.getElementById(STYLE_ID) === null) {
+					const style = document.createElement("style");
+					style.id = STYLE_ID;
+					style.textContent = CSS;
+					document.head.appendChild(style);
+				}
+
+				scan();
+				observer = new MutationObserver(scheduleScan);
+				observer.observe(document.body, { childList: true, subtree: true });
+				recordDiag({ event: "applied" });
+			} catch (error) {
+				loadError = String((error && error.message) || error);
+				recordDiag({ event: "apply-failed" });
 			}
-
-			scan();
-			observer = new MutationObserver(scheduleScan);
-			observer.observe(document.body, { childList: true, subtree: true });
-			recordDiag({ event: "applied" });
 		}
 
 		exports.apply = apply;
 		exports.inject = ["workspaces"];
+		/**
+		 * **必须返回 module.exports**（3.11.0 的致命 bug 就是漏了这一行）。
+		 *
+		 * `window.__ModuleLoader__.load({ id, factory })` 把 factory 的**返回值**当模块；
+		 * 返回 undefined 时 cordis 会在 `plugin(undefined)` 处抛
+		 * `invalid plugin, expect function or object with an "apply" method, received undefined`，
+		 * 而那是**启动期致命错误**——整个 DSH 打不开。`node --check` 看不出这种错。
+		 * `test/client-modules.mjs` 现在专门守这条：九个组件的 factory 都必须返回带 apply 的对象。
+		 */
+		return module.exports;
+		} catch (error) {
+			// 兜底：模块自身出错也不许把应用带崩，只把自己降级成空插件。
+			try {
+				window.localStorage.setItem("dsh:session-delete:diag", JSON.stringify({
+					at: Date.now(),
+					event: "module-load-failed",
+					message: String((error && error.message) || error)
+				}));
+			} catch (_ignored) {
+				// localStorage 不可用就算了
+			}
+			return { apply: function () {}, inject: [], __loadError: String((error && error.message) || error) };
+		}
 	},
 });
