@@ -42,8 +42,10 @@
 
 ### 3. 插件包拖进去就能装
 
-把 `.tgz` 拖进【添加插件】对话框即可：输入框右侧常驻一枚 `可拖入 .tgz` 提示，拖进去时弹出「松开即可装入安装路径」，
+装好本包之后，把 `.tgz` 拖进【添加插件】对话框即可：输入框右侧会有一枚 `可拖入 .tgz` 提示，拖进去时弹出「松开即可填入安装路径」，
 松手就把完整路径填好、「安装」按钮同时亮起。装同名插件时会自动「卸载旧版 → 装新版」，不用先手动卸。
+
+> 这个能力由本包提供，所以**第一次装本包时用不了**——第一次请把 tgz 的完整路径粘进输入框（见[安装](#安装)）。
 
 ![把 .tgz 拖进添加插件对话框，路径自动填好](docs/screenshots/drop-in.gif)
 
@@ -74,25 +76,45 @@
 五个非主题组件里，四个依赖桌面壳（`image-menu` / `plugin-drop` / `plugin-uninstall` / `file-drag`），
 `motion` 只写 CSS，所以在 Web 版里也有效。
 
-### 推荐：把 tgz 拖进「添加插件」
+### 第一次装：把 tgz 的完整路径粘进去
 
-1. 拿到 `dsh-ui-theme-azure-<版本>.tgz`；
-2. 打开【插件】→【添加插件】，把这个 tgz **拖进对话框**（也可以把完整路径粘进输入框）；
+**原版 DSH 的【添加插件】只认包名、Git 地址、压缩包路径和本地绝对路径，它自己不支持拖拽** ——
+「拖进来就装」是这个组合包装好**之后**才有的便利。所以第一次请走粘贴：
+
+1. 从 [Releases](https://github.com/buggist/dsh-ui-theme-azure/releases) 下载 `dsh-ui-theme-azure-<版本>.tgz`；
+2. 打开【插件】→【添加插件】，把 **tgz 的完整路径**粘进输入框：
+
+   ```
+   C:\Users\you\Downloads\dsh-ui-theme-azure-3.10.2.tgz
+   ```
+
+   这是**文件**路径，不要加 `file:` 前缀（`file:` 只在「装一个目录」时才需要，见下一节）；
 3. 点「安装」，然后**完全退出 DSH 再重新打开**。安装会改变客户端模块的解析位置，而这份解析结果只有重启才会重扫；
    新增的 Loader 行同样只有重启才加载。**不重启的最坏表现是「插件在跑、按钮和样式却不见了，也没有任何报错」**——
    这不是装坏了，重启即可；
-4. `file-drag` 还要给桌面壳打一次补丁（Windows）：
+4. `file-drag` 还要给桌面壳打一次补丁（Windows，需要仓库里的脚本，见下）；
+5. 装好之后打开本组合包详情页，「包含的组件」里应该有八行、都在运行。已有旧版时会自动
+   「卸载旧版 → 装新版」，不用手动卸。
 
-   ```powershell
-   node tools\patch-desktop.mjs status   # 先看当前状态
-   node tools\patch-desktop.mjs apply    # 需要时打补丁；restore 是还原（DSH 需完全退出）
-   ```
+### 之后装别的插件包：拖进去就行
 
-装好之后打开本组合包详情页，「包含的组件」里应该有八行、都在运行。已有旧版时会自动
-「卸载旧版 → 装新版」，不用手动卸。
+本包装好之后（`plugin-drop` 在跑），【添加插件】的输入框右侧会多一枚 `可拖入 .tgz` 的小字，
+窗口任意位置都收 `.tgz` / `.tar.gz` 拖入：松手把路径填好、「安装」按钮同时亮起。上面动图里演示的就是这一步。
+
+### 桌面壳补丁（`file-drag` 需要）
+
+```powershell
+git clone https://github.com/buggist/dsh-ui-theme-azure.git
+cd dsh-ui-theme-azure
+node tools\patch-desktop.mjs status   # 先看当前状态
+node tools\patch-desktop.mjs apply    # 需要时打补丁；restore 是还原（DSH 需完全退出）
+```
+
+> 只有 `file-drag`（把文件拖出 DSH）需要这一步：它靠 preload 桥接桌面壳的拖出能力，而那段桥要打进
+> `app.asar`。其余七个组件不需要补丁。补丁脚本随仓库走、不随 tgz 走；DSH 升级后重新 `status` 一次。
 
 这个 tgz 是**自包含**的：八个组件就装在包里（`node_modules/` + `bundledDependencies`），
-安装时 pnpm 只用包内副本，不联网、不查 registry。所以「拖进去就能装」在任意机器上都成立。
+安装时 pnpm 只用包内副本，不联网、不查 registry。
 
 > **为什么以前装不上**：组合包对组件的依赖如果写成 `file:...`，pnpm 会按**安装方**目录去解析，
 > 于是 `ENOENT ...\profiles\desktop\dists\xxx.tgz`——单个 tgz 分发因此不可能。

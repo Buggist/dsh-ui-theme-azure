@@ -45,7 +45,10 @@ git grep -n -E 'Administrator|杂项任务' ':!docs/PUBLISH.md'   # 应当没有
 - **发 npm**（拿到账号后）：`npm login` → `node tools\publish.mjs --dry-run` → `node tools\publish.mjs`
   （只发一个包，组件已装在产物的 `node_modules/` 里）
 - **GitHub Release**：把 `..\dsh-ui-theme-azure-3.10.2.tgz` 传上去做成附件。这个 tgz 是**自包含**的，
-  下载后拖进【添加插件】就能装，是给「不想碰命令行」的人最快的一条路
+  下载后**把它的完整路径粘进【添加插件】**就能装，是给「不想碰命令行」的人最快的一条路。
+  注意别写成「拖进去就能装」——拖入是本包提供的功能，第一次装还不存在（`ui-plugin-manager` 原版只收
+  包名 / Git 地址 / 压缩包路径 / 本地绝对路径）；另外 `file-drag` 需要仓库里的 `tools/patch-desktop.mjs` 打补丁，
+  只装 tgz 的人拿不到那八个组件之外的这一步。
 
 ## 5. 之后的开发节奏
 
