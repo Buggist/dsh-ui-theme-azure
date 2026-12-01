@@ -4,12 +4,12 @@
 
 ## 1. 项目形态
 
-一个组合包 + 八个独立组件包。九个包共用同一个版本号（`node tools/release.mjs <版本>` 一起对齐）。
+一个组合包 + 十个独立组件包。十个包共用同一个版本号（`node tools/release.mjs <版本>` 一起对齐）。
 
 ```
 dsh-ui-theme-azure/
 ├── package.json          组合包：dsh.bundle.patch + 八个 file: 依赖（指向 dists/ 的组件 tarball）
-├── cordis.patch.yml      插入八行 Loader（行名 = 八个组件包名）
+├── cordis.patch.yml      插入十行 Loader（行名 = 十个组件包名）
 ├── lib/index.js          组合包自身的空 host 半
 ├── components/<name>/    组件包：package.json + lib/{index.js,client.js} + locale/{zh,en}.json
 ├── dists/                组件 tarball（release.mjs 产物；npm 发布与 file: 目录安装都靠它）
@@ -143,9 +143,9 @@ node tools\release.mjs 3.11.0     # 对齐版本 → dists/*.tgz → 装配自�
 
 脚本做三件事，顺序别搞反：
 
-1. 对齐九个 `package.json` 的版本 + 三个组件里诊断用的版本字符串；
+1. 对齐十个 `package.json` 的版本 + 三个组件里诊断用的版本字符串；
 2. 每个组件 `npm pack` 到 `dists/`，并清掉旧版本（仓库只留当前一套）；
-3. **装配自包含包**：临时目录里放 `lib/`、`cordis.patch.yml`、README、LICENSE，八个组件的源码目录
+3. **装配自包含包**：临时目录里放 `lib/`、`cordis.patch.yml`、README、LICENSE，十个组件的源码目录
    复制进 `node_modules/`，依赖改写成版本号 + `bundledDependencies`，再 `npm pack` 到上级目录。
    这就是用户拖进对话框的那个 tgz。
 

@@ -93,7 +93,7 @@ git push --tags
 
 ```powershell
 $env:GITHUB_TOKEN = 'ghp_...'          # 需要 repo + workflow；不想用环境变量就加 --token-file <文件>
-node tools\make-release.mjs --title '3.11.8 · azure 蔚蓝组合包（九个开关，会话可删）'
+node tools\make-release.mjs --title '3.12.0 · azure 蔚蓝组合包（十个开关）'
 ```
 
 脚本会建/更新 Release，并上传**两个附件**（可重复执行，同名附件先删后传）：
