@@ -12,6 +12,7 @@ _FOSSIL_
 test/last-report.json
 test/profile-*/
 docs/screenshots/*.tmp.png
+tools/patch-azure.log
 
 # 系统垃圾
 .DS_Store
