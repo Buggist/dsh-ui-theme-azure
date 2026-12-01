@@ -9,6 +9,57 @@
 
 ---
 
+## 3.11.6 可移植：补丁脚本不再写死 DSH 的安装路径
+
+现象（用户问的）：补丁脚本里是不是硬编码了 DSH 路径？——是的，确实写死了，而且不止一处：
+
+| 位置 | 原来 | 问题 |
+|---|---|---|
+| `tools/patch-desktop.mjs` | `const DEFAULT_ASAR = "C:\\temp\\Deeseek Agent\\resources\\app.asar"` | 换台机器 / 换安装位置，`apply` 直接改错文件或报 ENOENT |
+| 同上 `assertDshClosed()` | 拿 `DEFAULT_ASAR` 判断「是否指向副本」 | 同上，判断依据本身写死 |
+| `tools/azure-patch.ps1` | 候选目录第一档就是 `C:\temp\Deeseek Agent` | 别处的安装被排到最后，甚至找不到 |
+| 同上 `Find-Node` | 第二候选是 `C:\Programming\nodejs\node.exe` | 这是本机特定位置 |
+| `tools/inspect-asar.mjs` | 默认参数同上 | 调试工具也要能指别处 |
+
+`azure-patch.ps1` 本来就会从**运行中的进程**推安装目录并缓存，所以走 `.bat` 的路径大致能用；
+但只要有人按 README 直接 `node tools\patch-desktop.mjs apply`，就落到写死的那个路径上。
+
+做法（两个脚本都改成**按可信度探测**，一个硬编码的「默认」都不留）：
+
+1. `patch-desktop.mjs` 新增 `resolveAsar()`：
+   ① 环境变量 `DSH_ASAR`（`azure-patch.ps1` 与测试就是这么传的）→ ② `DSH_INSTALL_DIR` →
+   ③ `%LOCALAPPDATA%\DSHAzurePatch\install-dir.txt`（ps1 记的缓存，两脚本共用）→
+   ④ **正在运行的 DSH 进程的 exe 目录**（用 PowerShell 读 `Get-Process ... Path`）→
+   ⑤ 常见安装位置（`%LOCALAPPDATA%\Programs\@deepseek-ai\dsh-desktop`、`Program Files\...`、
+   `%LOCALAPPDATA%\Programs\DeepSeek Harness` 等）→ ⑥ 历史位置 `C:\temp\Deeseek Agent` 兜底；
+   全都没命中就**报错并说明怎么指定**（`DSH_ASAR` / `DSH_INSTALL_DIR` / `patch-all.bat -InstallDir`）。
+2. 占用检查改成「**比对运行进程推出来的 asar**」：只有目标正是正在运行的那一份才拦，
+   指向副本（自测、离线修复）时放行——不再依赖写死的路径。
+3. `azure-patch.ps1`：
+   - `Find-Node` 改为 PATH → **DSH 自带运行时**（`~\.dsh\dsh-runtimes\*\dependencies\node\node.exe`，
+     没装 Node.js 的机器靠它）→ 常见安装位置 → 本机历史位置兜底；
+   - 安装目录新增**注册表探测**（`Uninstall\*` 里 DisplayName 含 `DeepSeek|dsh` 的 `InstallLocation` / `DisplayIcon`），
+     `C:\temp\Deeseek Agent` 降为最后一档；
+   - `Test-Channels` 现在能识别 `sdel=old`（旧版删除补丁）：只有标记在、代码却用 `require` 时**不再算「已打补丁」**，
+     否则 `apply` 会被「已存在」挡住，坏补丁永远修不掉；
+   - 检测到旧版时会明说「本次 apply 会就地换掉它」。
+4. `inspect-asar.mjs` 去掉默认路径，改为「参数或 `DSH_ASAR`，都没有就报错」。
+5. `README.md` / `DEVELOPMENT.md` 写清探测顺序，并明确「不要在里面写死 DSH 的安装路径」。
+
+验证：
+
+| 场景 | 结果 |
+|---|---|
+| 不带任何环境变量跑 `node tools\patch-desktop.mjs status`（DSH 正在运行） | ✅ 从进程推出 `C:\temp\Deeseek Agent\resources\app.asar` |
+| `patch-all.bat` 链路：`-Action Status`（无 `-InstallDir`） | ✅ 同样自动解析，字节自检报 `drag=1 sdel=old` 并提示会修复 |
+| 端到端（副本安装目录 + `-ProcessName NoSuchProcessXYZ -NoRestart`）：`Apply` | ✅ `旧版删除补丁就地修复 533→467 字节`，打完之后 `drag=1 sdel=1`，自检通过 |
+| 同一副本再 `status` | ✅ 「已打补丁（拖出 + 删除会话）」 |
+| 缓存文件 | ✅ 测试后已还原为真实安装目录 |
+
+> 插件代码与 3.11.5 **完全相同**，tgz 装不装都行；要更新的是仓库里的 `tools/`。
+
+---
+
 ## 3.11.5 修复：删除时报 `No handler registered for 'dsh-ext:sdel'`（ESM 里没有 `require`）
 
 现象（用户报的）：回车终于生效了，但会话删不掉，确认框不退出并显示

@@ -32,8 +32,92 @@ import path from "node:path";
 import { execFileSync, execSync } from "node:child_process";
 import { createHash } from "node:crypto";
 
-const DEFAULT_ASAR = "C:\\temp\\Deeseek Agent\\resources\\app.asar";
-const asarPath = process.env.DSH_ASAR ?? DEFAULT_ASAR;
+/**
+ * 定位 DSH 的 app.asar。
+ *
+ * **不写死任何一台机器上的路径**（3.11.5 之前写死的是 `C:\temp\Deeseek Agent`：
+ * 用户把 DSH 装在别处、或者干脆是别的机器，就必然是错的）。探测顺序：
+ *   1. 环境变量 `DSH_ASAR`：`azure-patch.ps1` 用它把已解析的路径传进来，测试也用它指副本；
+ *   2. 环境变量 `DSH_INSTALL_DIR`：直接给安装目录（`resources\app.asar` 的上一级）；
+ *   3. `%LOCALAPPDATA%\DSHAzurePatch\install-dir.txt`：上次 `azure-patch.ps1` 记住的位置，两个脚本共用；
+ *   4. **正在运行的 DSH 进程的 exe 目录**：最可靠，但只有 DSH 开着时可用；
+ *   5. 常见安装位置（`%LOCALAPPDATA%\Programs\@deepseek-ai\dsh-desktop`、`Program Files\...`、
+ *      `%LOCALAPPDATA%\Programs\DeepSeek Harness` 等）；
+ *   6. 历史位置 `C:\temp\Deeseek Agent`，放在**最后**兜底。
+ * 全都没命中就报错并说明怎么指定——绝不猜一个路径去改。
+ */
+const asarOf = (dir) => path.join(dir, "resources", "app.asar");
+
+/** `azure-patch.ps1` 记下的安装目录。 */
+function cachedInstallDir() {
+  const base = process.env.LOCALAPPDATA;
+  if (!base) return "";
+  try {
+    return fs.readFileSync(path.join(base, "DSHAzurePatch", "install-dir.txt"), "utf8").trim();
+  } catch (_error) {
+    return "";
+  }
+}
+
+/** 正在运行的 DSH 的 exe 全路径（没在跑就返回空串）。 */
+function runningDshExe() {
+  if (process.platform !== "win32") return "";
+  try {
+    const out = execSync(
+      "powershell -NoProfile -NonInteractive -Command \"(Get-Process -Name 'DeepSeek Harness' -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Path)\"",
+      { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], windowsHide: true }
+    );
+    return out.trim();
+  } catch (_error) {
+    return "";
+  }
+}
+
+/** 候选安装目录（按可信度从高到低）。 */
+function installDirs() {
+  const dirs = [];
+  const add = (dir) => {
+    if (dir !== "" && dir !== undefined && dir !== null) dirs.push(dir);
+  };
+  add(process.env.DSH_INSTALL_DIR ?? "");
+  add(cachedInstallDir());
+  const exe = runningDshExe();
+  if (exe !== "") add(path.dirname(exe));
+  const local = process.env.LOCALAPPDATA ?? "";
+  if (local !== "") {
+    add(path.join(local, "Programs", "@deepseek-ai", "dsh-desktop"));
+    add(path.join(local, "@deepseek-ai", "dsh-desktop"));
+    add(path.join(local, "Programs", "DeepSeek Harness"));
+  }
+  add(path.join(process.env.ProgramFiles ?? "C:\\Program Files", "@deepseek-ai", "dsh-desktop"));
+  add(path.join(process.env["ProgramFiles(x86)"] ?? "C:\\Program Files (x86)", "@deepseek-ai", "dsh-desktop"));
+  add("C:\\temp\\Deeseek Agent"); // 历史位置：最后兜底
+  return dirs;
+}
+
+function resolveAsar() {
+  const explicit = process.env.DSH_ASAR;
+  // 明确指定就照用：路径不存在也让后面读文件时报错，别静默换成别的目标
+  if (explicit !== undefined && explicit !== "") return explicit;
+  for (const dir of installDirs()) {
+    const file = asarOf(dir);
+    if (fs.existsSync(file)) return file;
+  }
+  throw new Error(
+    "找不到 DSH 的 app.asar。可以这样指定：\n"
+    + "  · DSH 开着的时候直接跑本脚本（会从正在运行的进程里读安装路径）；\n"
+    + "  · 设环境变量 DSH_ASAR=<...\\resources\\app.asar>，或 DSH_INSTALL_DIR=<安装目录>；\n"
+    + "  · 用 tools\\patch-all.bat -InstallDir \"C:\\...\\DeepSeek Harness\"。"
+  );
+}
+
+let asarPath;
+try {
+  asarPath = resolveAsar();
+} catch (error) {
+  console.error(String(error.message ?? error));
+  process.exit(2);
+}
 const backupPath = `${asarPath}.bak-drag-out`;
 const command = process.argv[2] ?? "status";
 const MARKER = "dsh-ext-drag-out";
@@ -225,17 +309,11 @@ function syntaxCheck(source, extension) {
 
 function assertDshClosed() {
 	if (process.platform !== "win32") return;
-	if (path.resolve(asarPath) !== path.resolve(DEFAULT_ASAR)) return; // 指向副本时（自测）不拦
-	let output = "";
-	try {
-		output = execSync('tasklist /FI "IMAGENAME eq DeepSeek Harness.exe" /NH', {
-			encoding: "utf8",
-			stdio: ["ignore", "pipe", "ignore"]
-		});
-	} catch (_error) {
-		return;
-	}
-	if (!/DeepSeek Harness\.exe/i.test(output)) return;
+	const exe = runningDshExe();
+	if (exe === "") return; // DSH 没在跑，随便改
+	// 目标是「正在运行的那一份」才拦；指向副本（自测、离线修复）时不拦
+	const liveAsar = asarOf(path.dirname(exe));
+	if (path.resolve(asarPath) !== path.resolve(liveAsar)) return;
 	const locked = new Error("DSH 还在运行：请从托盘菜单「退出」把它完全关掉（只关窗口不算），等两三秒后再运行本脚本。");
 	locked.exitCode = 2;
 	throw locked;

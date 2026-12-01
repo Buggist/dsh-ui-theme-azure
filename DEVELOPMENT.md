@@ -61,6 +61,10 @@ dsh-ui-theme-azure/
    **`@keyframes` 名也被作用域化**，不要引用 DSH 的动画名，自己定义。
 6. **`app.asar` 只能等长就地改写**：任何「重建 asar」的做法都会破坏 4 字节对齐，DSH 起不来。
    `tools/patch-desktop.mjs` 走的是等长替换 + `node --check` 校验 + 进程占用检查。
+   **不要在里面写死 DSH 的安装路径**：它按「环境变量 `DSH_ASAR` → `%LOCALAPPDATA%\DSHAzurePatch\install-dir.txt`
+   （`azure-patch.ps1` 记的）→ 正在运行的 DSH 进程 → 常见安装位置 → 报错并要求 `-InstallDir`」的顺序去发现。
+   只有 `C:\temp\Deeseek Agent` 作为历史位置留在最后一档；判断「DSH 是否在运行」也是拿运行进程推出来的
+   asar 路径来比对，指向副本时不拦。
 7. **安装按钮不能等 IPC**：`listBundles()` 是一趟重 IPC，等它返回再放行点击会让按钮僵住几百毫秒。
    现在的做法是「对话框一出现就预读库存 + 点击时同步决策」。
 8. **不要用 PowerShell 改写 UTF-8 项目文件**：会按 GBK 读坏（这个仓库历史上坏过两次）。

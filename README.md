@@ -128,6 +128,11 @@ node tools\patch-desktop.mjs status   # 先看当前状态
 node tools\patch-desktop.mjs apply    # 需要时打补丁；restore 是还原（DSH 需完全退出）
 ```
 
+**装在哪都行，脚本自己找**：`patch-desktop.mjs` 不写死任何路径，按这个顺序定位 `app.asar` ——
+① 环境变量 `DSH_ASAR` / `DSH_INSTALL_DIR`；② 上次 `patch-all.bat` 记住的位置（`%LOCALAPPDATA%\DSHAzurePatch`）；
+③ **正在运行的 DSH 进程**的 exe 目录；④ 常见安装位置；⑤ 都没有就报错并告诉你用 `-InstallDir` 指定。
+`patch-all.bat` 走的是同一套逻辑，找不到时它会参数化报错，不会猜一个路径去改。
+
 > 只有 `file-drag`（把文件拖出 DSH）和 `session-delete`（删会话）需要这一步：它们靠 preload 桥接桌面壳的能力，
 > 而那段桥要打进 `app.asar`。其余七个组件不需要补丁。补丁脚本随仓库走、不随 tgz 走；DSH 升级后重新 `status` 一次。
 

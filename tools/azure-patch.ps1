@@ -68,11 +68,22 @@ function Save-Log {
 }
 
 function Find-Node {
+	# 顺序：PATH 里的 node → DSH 自带运行时的 node（没装 Node.js 的机器也有）→ 常见安装位置
 	$list = @(
-		(Get-Command node -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source),
+		(Get-Command node -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source)
+	)
+	$runtimes = Join-Path $env:USERPROFILE '.dsh\dsh-runtimes'
+	if (Test-Path $runtimes) {
+		$list += @(Get-ChildItem $runtimes -Directory -ErrorAction SilentlyContinue |
+			ForEach-Object { Join-Path $_.FullName 'dependencies\node\node.exe' })
+	}
+	$list += @(
+		'C:\Program Files\nodejs\node.exe'
+		(Join-Path $env:LOCALAPPDATA 'Programs\nodejs\node.exe')
 		'C:\Programming\nodejs\node.exe'
-	) | Where-Object { $_ -and (Test-Path $_) }
-	if ($list.Count -eq 0) { throw '找不到 node.exe：请安装 Node.js，或把本脚本里的候选路径改成实际位置。' }
+	)
+	$list = @($list | Where-Object { $_ -and (Test-Path $_) })
+	if ($list.Count -eq 0) { throw '找不到 node.exe：请安装 Node.js，或把 tools\azure-patch.ps1 里的 Find-Node 候选改成实际位置。' }
 	return $list[0]
 }
 
@@ -84,6 +95,33 @@ function Get-DshProcesses {
 function Test-Install([string]$dir) {
 	if ([string]::IsNullOrWhiteSpace($dir)) { return $false }
 	return (Test-Path (Join-Path $dir 'resources\app.asar'))
+}
+
+# 注册表里登记过的安装位置（DisplayName 带 DeepSeek / dsh 的卸载项）。
+# 不写死任何机器上的路径：用户把 DSH 装在哪儿，这里就能读到哪儿。
+function Find-InstalledDirs {
+	$found = New-Object System.Collections.Generic.List[string]
+	$keys = @(
+		'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*'
+		'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*'
+		'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*'
+	)
+	foreach ($key in $keys) {
+		try {
+			foreach ($item in (Get-ItemProperty -Path $key -ErrorAction SilentlyContinue)) {
+				$name = [string]$item.DisplayName
+				if ($name -notmatch 'DeepSeek|dsh') { continue }
+				$location = [string]$item.InstallLocation
+				if ($location) { $found.Add($location.Trim().Trim('"')) }
+				$icon = [string]$item.DisplayIcon
+				if ($icon) {
+					$exe = ($icon -split ',')[0].Trim().Trim('"')
+					if ($exe) { $found.Add((Split-Path -Parent $exe)) }
+				}
+			}
+		} catch { }
+	}
+	return $found
 }
 
 function Resolve-InstallDir {
@@ -105,16 +143,21 @@ function Resolve-InstallDir {
 		if (Test-Install $cached) { return $cached }
 	}
 
-	# 3) 常见安装位置
+	# 3) 注册表里登记过的位置
+	foreach ($dir in (Find-InstalledDirs)) { if (Test-Install $dir) { return (Resolve-Path $dir).Path } }
+
+	# 4) 常见安装位置（`C:\temp\Deeseek Agent` 只是历史位置，放最后一档兜底）
 	$candidates = @(
-		'C:\temp\Deeseek Agent',
 		(Join-Path $env:LOCALAPPDATA 'Programs\@deepseek-ai\dsh-desktop'),
 		(Join-Path $env:LOCALAPPDATA '@deepseek-ai\dsh-desktop'),
-		(Join-Path $env:PROGRAMFILES '@deepseek-ai\dsh-desktop')
+		(Join-Path $env:PROGRAMFILES '@deepseek-ai\dsh-desktop'),
+		(Join-Path $env:LOCALAPPDATA 'Programs\DeepSeek Harness'),
+		(Join-Path $env:PROGRAMFILES 'DeepSeek Harness'),
+		'C:\temp\Deeseek Agent'
 	)
 	foreach ($dir in $candidates) { if (Test-Install $dir) { return $dir } }
 
-	throw '找不到 DSH 安装目录（含 resources\app.asar 的那个文件夹）。请用 -InstallDir "C:\...\Deeseek Agent" 指定。'
+	throw '找不到 DSH 安装目录（含 resources\app.asar 的那个文件夹）。请用 -InstallDir "C:\...\DeepSeek Harness" 指定。'
 }
 
 function Save-InstallDir([string]$dir) {
@@ -134,8 +177,12 @@ const text = fs.readFileSync(target).toString("latin1");
 // 只认补丁自己的标记串：__DSH_* 这两个名字在未打补丁的 asar 里也不该出现，
 // 但标记串在语义上更精确（它们只可能来自我们的补丁）。
 const drag = text.includes("dsh-ext-drag-out:p1i");
-const sdel = text.includes("dsh-ext-sdel:p3i");
-console.log(drag ? "drag=1" : "drag=0", sdel ? "sdel=1" : "sdel=0");
+const at = text.indexOf("dsh-ext-sdel:p3i");
+// 3.11.0~3.11.4 的删除补丁用了 require —— main.js 是 ESM，那种代码注册不上 handler。
+// 标记在、功能无，必须当成「没打」，否则 apply 会被「已存在」挡住，永远修不好。
+const broken = at >= 0 && text.slice(at, at + 320).includes("require(");
+const sdel = at >= 0 && !broken;
+console.log(drag ? "drag=1" : "drag=0", broken ? "sdel=old" : (sdel ? "sdel=1" : "sdel=0"));
 process.exit(drag && sdel ? 0 : 1);
 '@
 	$file = Join-Path $env:TEMP 'dsh-azure-check.js'
@@ -201,6 +248,9 @@ try {
 	& $node (Join-Path $tools 'patch-desktop.mjs') status 2>&1 | ForEach-Object { Say $_ }
 	$before = Test-Channels $asar
 	Say "字节级自检：$($before.Text)"
+	if ($before.Text -match 'sdel=old') {
+		Say '检测到旧版删除补丁（用了 require，main.js 是 ESM，注册不上 handler）：本次 apply 会就地换掉它。'
+	}
 
 	if ($Action -eq 'Status' -or $DryRun) {
 		Say ''
