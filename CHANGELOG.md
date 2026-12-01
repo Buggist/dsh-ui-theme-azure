@@ -382,7 +382,7 @@ Chromium 照样把带 `Files` 的 `dragenter/dragover` 送进页面，输入区�
 **怎么打**（DSH 必须完全退出）：
 
 ```
-双击 tools\patch-drag-out.bat
+双击 tools\patch-all.bat
 或命令行：`node tools\patch-desktop.mjs apply`
 ```
 
@@ -394,7 +394,7 @@ Chromium 照样把带 `Files` 的 `dragenter/dragover` 送进页面，输入区�
 > 3.5.0 第一版把整个归档重排 offset 重建，结果 DSH 启动报 `Unexpected end of JSON input`：
 > asar 的头部长度与 offset 都要求 4 字节对齐，重建后头部长了 1 个字节，读端算出的数据起点
 > 跟着错位，所有文件内容都偏了。所以现在完全不动归档结构。想撤销就双击
-> `tools\restore-drag-out.bat`。
+> `tools\restore-all.bat`。
 
 **这个补丁会被 DSH 升级覆盖**：升级后 `node tools\patch-desktop.mjs status` 会显示"未打补丁"，
 重跑一次 apply 即可。补丁不在时，拖动不会静默失败，而是弹一条说明，告诉你该跑哪条命令。

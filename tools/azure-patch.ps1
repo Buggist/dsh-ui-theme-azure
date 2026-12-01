@@ -1,0 +1,265 @@
+﻿#Requires -Version 5.1
+<#
+.SYNOPSIS
+	蔚蓝主题（dsh-ui-theme-azure）全部桌面壳补丁的统一入口：打补丁 / 还原 / 只看状态。
+
+.DESCRIPTION
+	这个插件只有一处补丁（tools/patch-desktop.mjs），里面装两条通道：
+	  1. 拖出文件      window.__DSH_DRAG_OUT__        （file-drag 组件）
+	  2. 删除会话      window.__DSH_SESSION_DELETE__   （session-delete 组件）
+	本脚本负责把它们一次打齐、一次撤干净。
+
+	为什么必须由 DSH 之外的进程来做：Agent 会话跑在 DSH 里，DSH 一退出它就无法操作，
+	所以「关 DSH → 打补丁 → 重开 DSH」这几步不能靠 Agent，只能靠这个脚本。
+
+	安全约定：
+	  · 只在 DSH 完全退出后写 app.asar（文件被占用时会失败，脚本会等 / 提示）；
+	  · 打完后**自检**：两个通道都得在。任一缺失就自动回滚，绝不把半成品留着让你重开；
+	  · 还原后**自检**：两个通道都不在、且文件哈希与备份一致；
+	  · 全程写日志 tools\azure-patch.log，出问题照着看。
+
+.PARAMETER Action
+	Apply（打补丁）| Restore（还原）| Status（只看状态，不动文件）
+
+.PARAMETER DryRun
+	只做检查：找出 DSH、找出 node、报告状态，不关 DSH、不写文件。
+
+.PARAMETER Force
+	不等你手动退出，直接结束 DSH 进程。
+
+.PARAMETER NoPause
+	跑完不挂「按任意键」（脚本化调用）。
+
+.PARAMETER InstallDir
+	手动指定 DSH 安装目录（默认自动探测：运行中的进程 → 缓存 → 常见路径）。
+#>
+[CmdletBinding()]
+param(
+	[ValidateSet('Apply', 'Restore', 'Status')]
+	[string]$Action = 'Status',
+	[switch]$DryRun,
+	[switch]$Force,
+	[switch]$NoPause,
+	[string]$InstallDir,
+	# 测试用：换一个进程名（指向副本时不会误杀真正的 DSH）
+	[string]$ProcessName = 'DeepSeek Harness',
+	# 测试用：不自动重开 DSH（指向副本时没有意义）
+	[switch]$NoRestart
+)
+
+$ErrorActionPreference = 'Stop'
+$tools = $PSScriptRoot
+$project = Split-Path -Parent $tools
+$logFile = Join-Path $tools 'azure-patch.log'
+$cacheDir = Join-Path $env:LOCALAPPDATA 'DSHAzurePatch'
+$cacheFile = Join-Path $cacheDir 'install-dir.txt'
+$script:log = New-Object System.Collections.Generic.List[string]
+
+function Say([string]$text) {
+	$script:log.Add(("[{0}] {1}" -f (Get-Date -Format 'HH:mm:ss'), $text))
+	Write-Host $text
+}
+
+function Save-Log {
+	try {
+		if (-not (Test-Path $cacheDir)) { New-Item -ItemType Directory -Path $cacheDir -Force | Out-Null }
+		Set-Content -LiteralPath $logFile -Value $script:log -Encoding UTF8
+	} catch { }
+}
+
+function Find-Node {
+	$list = @(
+		(Get-Command node -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source),
+		'C:\Programming\nodejs\node.exe'
+	) | Where-Object { $_ -and (Test-Path $_) }
+	if ($list.Count -eq 0) { throw '找不到 node.exe：请安装 Node.js，或把本脚本里的候选路径改成实际位置。' }
+	return $list[0]
+}
+
+function Get-DshProcesses {
+	return @(Get-Process -Name $ProcessName -ErrorAction SilentlyContinue)
+}
+
+# 找一个含 resources\app.asar 的目录。
+function Test-Install([string]$dir) {
+	if ([string]::IsNullOrWhiteSpace($dir)) { return $false }
+	return (Test-Path (Join-Path $dir 'resources\app.asar'))
+}
+
+function Resolve-InstallDir {
+	if (Test-Install $InstallDir) { return (Resolve-Path $InstallDir).Path }
+
+	# 1) 运行中的进程——最可靠
+	foreach ($proc in (Get-DshProcesses)) {
+		try {
+			if ($proc.Path) {
+				$dir = Split-Path -Parent $proc.Path
+				if (Test-Install $dir) { return $dir }
+			}
+		} catch { }
+	}
+
+	# 2) 上次记住的路径
+	if (Test-Path $cacheFile) {
+		$cached = (Get-Content -LiteralPath $cacheFile -TotalCount 1).Trim()
+		if (Test-Install $cached) { return $cached }
+	}
+
+	# 3) 常见安装位置
+	$candidates = @(
+		'C:\temp\Deeseek Agent',
+		(Join-Path $env:LOCALAPPDATA 'Programs\@deepseek-ai\dsh-desktop'),
+		(Join-Path $env:LOCALAPPDATA '@deepseek-ai\dsh-desktop'),
+		(Join-Path $env:PROGRAMFILES '@deepseek-ai\dsh-desktop')
+	)
+	foreach ($dir in $candidates) { if (Test-Install $dir) { return $dir } }
+
+	throw '找不到 DSH 安装目录（含 resources\app.asar 的那个文件夹）。请用 -InstallDir "C:\...\Deeseek Agent" 指定。'
+}
+
+function Save-InstallDir([string]$dir) {
+	try {
+		if (-not (Test-Path $cacheDir)) { New-Item -ItemType Directory -Path $cacheDir -Force | Out-Null }
+		Set-Content -LiteralPath $cacheFile -Value $dir -Encoding UTF8
+	} catch { }
+}
+
+# 直接按字节找两个桥的名字，比解析 status 的中文输出可靠。
+function Test-Channels([string]$asar) {
+	$js = @'
+const fs = require("fs");
+const target = process.env.AZURE_ASAR_TARGET;
+if (!target) { console.error("AZURE_ASAR_TARGET 未设置"); process.exit(2); }
+const text = fs.readFileSync(target).toString("latin1");
+// 只认补丁自己的标记串：__DSH_* 这两个名字在未打补丁的 asar 里也不该出现，
+// 但标记串在语义上更精确（它们只可能来自我们的补丁）。
+const drag = text.includes("dsh-ext-drag-out:p1i");
+const sdel = text.includes("dsh-ext-sdel:p3i");
+console.log(drag ? "drag=1" : "drag=0", sdel ? "sdel=1" : "sdel=0");
+process.exit(drag && sdel ? 0 : 1);
+'@
+	$file = Join-Path $env:TEMP 'dsh-azure-check.js'
+	Set-Content -LiteralPath $file -Value $js -Encoding UTF8
+	$env:AZURE_ASAR_TARGET = $asar
+	$out = & $node $file 2>&1
+	$code = $LASTEXITCODE
+	Remove-Item $file -Force -ErrorAction SilentlyContinue
+	return @{ Ok = ($code -eq 0); Text = ($out | Out-String).Trim() }
+}
+
+function Stop-Dsh([switch]$SkipWait) {
+	$procs = Get-DshProcesses
+	if ($procs.Count -eq 0) { Say 'DSH 当前没在运行。'; return }
+	Say ("DSH 正在运行（{0} 个进程）。" -f $procs.Count)
+	if (-not $SkipWait) {
+		Say ''
+		Say '请现在从**托盘菜单「退出」**把 DSH 完全关掉（只关窗口不算）。'
+		Say '本脚本最多等 90 秒；等不到会强制结束进程。'
+		$deadline = (Get-Date).AddSeconds(90)
+		while ((Get-Date) -lt $deadline) {
+			if ((Get-DshProcesses).Count -eq 0) { break }
+			Start-Sleep -Milliseconds 700
+		}
+	}
+	if ((Get-DshProcesses).Count -gt 0) {
+		Say '仍在运行，强制结束 DSH 进程…'
+		Stop-Process -Name $ProcessName -Force -ErrorAction SilentlyContinue
+		Start-Sleep -Seconds 3
+	}
+	if ((Get-DshProcesses).Count -gt 0) { throw 'DSH 还没退出，什么都没改。请手动退出后重跑。' }
+	Say 'DSH 已完全退出。'
+}
+
+function Start-Dsh([string]$dir) {
+	if ($NoRestart) { Say '（-NoRestart：跳过自动重开，用于测试）'; return }
+	$exe = Join-Path $dir 'DeepSeek Harness.exe'
+	if (-not (Test-Path $exe)) {
+		$exe = (Get-ChildItem $dir -Filter '*.exe' | Where-Object { $_.Name -notlike 'Uninstall*' } | Select-Object -First 1 -ExpandProperty FullName)
+	}
+	if (-not $exe -or -not (Test-Path $exe)) { Say '找不到 DSH 的 exe，请你手动打开它。'; return }
+	Say "重新打开 DSH：$exe"
+	Start-Process -FilePath $exe
+	Say '已启动。回到原来的会话继续即可。'
+}
+
+# == 主流程 ==
+try {
+	$node = Find-Node
+	$dir = Resolve-InstallDir
+	$asar = Join-Path $dir 'resources\app.asar'
+	$backup = "$asar.bak-drag-out"
+	Save-InstallDir $dir
+
+	Say '===== 蔚蓝主题：桌面壳补丁 ====='
+	Say "DSH 安装目录：$dir"
+	Say "asar：$asar"
+	Say ("备份：{0}" -f $(if (Test-Path $backup) { "$backup（存在）" } else { '尚无（第一次打补丁时会自动创建）' }))
+	Say "node：$node"
+
+	# 让 patch-desktop.mjs 也针对这个 asar（默认它指向真实安装位置）
+	$env:DSH_ASAR = $asar
+	& $node (Join-Path $tools 'patch-desktop.mjs') status 2>&1 | ForEach-Object { Say $_ }
+	$before = Test-Channels $asar
+	Say "字节级自检：$($before.Text)"
+
+	if ($Action -eq 'Status' -or $DryRun) {
+		Say ''
+		if ($DryRun) { Say '（DryRun：到这里就停，不关 DSH、不写任何文件）' }
+		return
+	}
+
+	if ($Action -eq 'Apply') {
+		if ($before.Ok) { Say '两个通道都已存在，无需再打。'; }
+		else {
+			Stop-Dsh -SkipWait:$Force
+			Say ''
+			Say '-- 打补丁 --'
+			$env:DSH_ASAR = $asar
+			& $node (Join-Path $tools 'patch-desktop.mjs') apply 2>&1 | ForEach-Object { Say $_ }
+			$applyCode = $LASTEXITCODE
+			Say "apply 退出码：$applyCode"
+			$after = Test-Channels $asar
+			Say "打完之后：$($after.Text)"
+			if ($applyCode -ne 0 -or -not $after.Ok) {
+				Say '自检没过：不是两个通道都在。自动回滚，别把半成品留着。'
+				& $node (Join-Path $tools 'patch-desktop.mjs') restore 2>&1 | ForEach-Object { Say $_ }
+				throw '补丁没打成功，已回滚到备份。把 tools\azure-patch.log 发我看看。'
+			}
+			Say '自检通过：两条通道都在。'
+		}
+		Start-Dsh $dir
+		return
+	}
+
+	if ($Action -eq 'Restore') {
+		if (-not (Test-Path $backup)) { throw "没有备份文件，无法还原：$backup" }
+		if (-not $before.Ok) { Say '当前本来就没有补丁，无需还原。' }
+		else {
+			Stop-Dsh -SkipWait:$Force
+			Say ''
+			Say '-- 还原 --'
+			$env:DSH_ASAR = $asar
+			& $node (Join-Path $tools 'patch-desktop.mjs') restore 2>&1 | ForEach-Object { Say $_ }
+			Say "restore 退出码：$LASTEXITCODE"
+			$after = Test-Channels $asar
+			Say "还原之后：$($after.Text)"
+			if ($after.Ok) { throw '还原后自检发现补丁还在，请手动检查。' }
+			$h1 = (Get-FileHash $asar -Algorithm SHA256).Hash
+			$h2 = (Get-FileHash $backup -Algorithm SHA256).Hash
+			if ($h1 -ne $h2) { throw "还原后哈希与备份不一致：`n  asar=$h1`n  备份=$h2" }
+			Say '自检通过：补丁已清除，且 asar 与备份逐字节一致。'
+		}
+		Start-Dsh $dir
+	}
+} catch {
+	Say "出错了：$($_.Exception.Message)"
+	$script:log.Add(($_ | Out-String))
+} finally {
+	Save-Log
+	Write-Host ''
+	Write-Host "日志：$logFile"
+	if (-not $NoPause) {
+		Write-Host '（按任意键关闭这个窗口）'
+		try { $null = $Host.UI.RawUI.ReadKey('NoEcho,IncludeKeyDown') } catch { Start-Sleep -Seconds 30 }
+	}
+}
