@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Uninstall from the list",
+    "description": "Desktop enhancement: each installed plugin gets the very same uninstall button the detail page has, right beside its switch — clicking it opens DSH's own confirmation dialog, so the detail page is no longer in the way."
+  }
+}

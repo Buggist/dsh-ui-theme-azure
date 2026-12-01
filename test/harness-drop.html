@@ -1,0 +1,413 @@
+﻿<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>plugin-drop harness</title>
+<style>
+  body { margin: 0; padding: 24px; font: 14px/20px system-ui, sans-serif; }
+  [data-install-phase] { width: 420px; border: 1px solid #ddd; padding: 16px; }
+  [class*="installField"] { display: flex; flex-direction: column; gap: 6px; }
+  /* 与 DSH 真实样式同形，用来验证插件的 padding 覆盖能否赢下优先级 */
+  .fO69Vq_installField input[type=text] { padding: 0 14px; height: 40px; border-radius: 8px; font: inherit; font-size: 13px; }
+  [class*="installOptionsRow"] { display: flex; justify-content: space-between; margin-top: 12px; }
+  [class*="installGuideToggle"] { font-size: 12.5px; color: #61666b; }
+</style>
+</head>
+<body>
+<div id="dialog" class="fO69Vq_installDialog">
+  <div data-install-phase="idle" id="wizard" class="fO69Vq_wizard">
+    <div class="fO69Vq_installField" id="field">
+      <input type="text" id="spec" placeholder="例如 dsh-plugin-whale-pet" value="">
+    </div>
+    <div class="fO69Vq_installOptionsRow">
+      <button class="fO69Vq_installGuideToggle" type="button">插件安装引导和示例</button>
+    </div>
+    <button id="run" disabled>安装</button>
+  </div>
+</div>
+<pre id="result">running…</pre>
+<script>
+  document.documentElement.dataset.platform = "win32";
+
+  window.__ModuleLoader__ = {
+    rows: [],
+    load(row) { this.rows.push(row); }
+  };
+
+  // 模拟 preload 的路径桥：真实环境里是 webUtils.getPathForFile
+  window.__DSH_HOST_PATHS__ = {
+    pathFor(file) { return file.__testPath === undefined ? "" : file.__testPath; }
+  };
+
+  window.__test = { inputEvents: 0 };
+  document.addEventListener("input", () => { window.__test.inputEvents += 1; }, true);
+</script>
+<script src="/client.js"></script>
+<script>
+(async function () {
+  const steps = [];
+  const assert = (name, ok, extra) => steps.push({ name, ok: !!ok, extra: extra === undefined ? "" : String(extra) });
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const overlay = () => document.getElementById("dsh-plugin-drop-overlay");
+  const toast = () => document.getElementById("dsh-plugin-drop-toast");
+  const badgeIn = (field) => field.querySelector(".dsh-plugin-drop-badge");
+  const badge = () => document.querySelector(".dsh-plugin-drop-badge");
+  const spec = () => document.getElementById("spec");
+  const PATH = "C:\\work\\drops\\my-plugin.tgz";
+
+  function fileOf(name, path) {
+    const file = new File([new Uint8Array([1, 2, 3])], name, { type: "application/gzip" });
+    file.__testPath = path;
+    return file;
+  }
+
+  function transferOf(file) {
+    const data = new DataTransfer();
+    data.items.add(file);
+    return data;
+  }
+
+  function drag(type, target, file) {
+    const event = new DragEvent(type, {
+      bubbles: true,
+      cancelable: true,
+      dataTransfer: transferOf(file)
+    });
+    target.dispatchEvent(event);
+    return event;
+  }
+
+  /** 模拟用户真的输入了内容：原生 setter + input 事件（和 React 受控输入一致） */
+  function type(text) {
+    const input = spec();
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, text);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+
+  /** 假的宿主 Remote：记录调用顺序，可配置「有没有同名包」「卸载是否成功」。 */
+  function makeManager() {
+    return {
+      calls: [],
+      bundles: [],
+      removeOk: true,
+      reset(bundles) {
+        this.calls = [];
+        this.bundles = bundles === undefined ? [] : bundles;
+        this.removeOk = true;
+      },
+      async listBundles() {
+        this.calls.push("list");
+        return { ok: true, value: this.bundles };
+      },
+      async removeBundle(name) {
+        this.calls.push(`remove:${name}`);
+        if (!this.removeOk) return { ok: false, error: { code: "not-removable" } };
+        this.bundles = this.bundles.filter((item) => item.name !== name);
+        return { ok: true, value: { status: "removed" } };
+      },
+      async installBundle(spec, options) {
+        this.calls.push(`install:${spec}:${options?.enabled === true ? "enabled" : "raw"}`);
+        return { ok: true, value: { application: "applied", bundle: "dsh-ui-theme-azure" } };
+      }
+    };
+  }
+
+  try {
+    const row = window.__ModuleLoader__.rows[0];
+    assert("模块已注册", row !== undefined && row.id === "dsh-ui-theme-azure-plugin-drop", row && row.id);
+    const mod = row.factory(function () { throw new Error("no require expected"); });
+    assert("模块声明了 remote 依赖（cordis 只放行 inject 里的服务）",
+      Array.isArray(mod.inject) && mod.inject.includes("remote") && mod.inject.includes("remote.pluginManager"),
+      JSON.stringify(mod.inject));
+    const cleanups = [];
+    /** 插件订阅的 plugin-manager/changed 回调，用来在用例里模拟"宿主库存变了"。 */
+    let changedCb = null;
+    const remoteApi = {
+      pluginManager: makeManager(),
+      $on(name, cb) {
+        if (name === "plugin-manager/changed") changedCb = cb;
+        return () => { changedCb = null; };
+      }
+    };
+    const manager = remoteApi.pluginManager;
+    /** cordis 的注入：apply 里调 ctx.inject(deps, cb)，服务就绪后 cb 才会被调用。 */
+    const injections = [];
+    const ctxStub = {
+      effect(fn) { cleanups.push(fn()); },
+      inject(deps, cb) { injections.push({ deps, cb }); }
+    };
+    mod.apply(ctxStub);
+
+    assert("向 cordis 申请了 remote.pluginManager", injections.length === 1 && injections[0].deps.includes("remote.pluginManager"),
+      injections.length === 1 ? injections[0].deps.join(",") : `injections=${injections.length}`);
+    assert("服务未就绪时先不动升级流程", manager.calls.length === 0, manager.calls.join(","));
+    injections[0].cb({ remote: remoteApi });
+    assert("服务就绪后拿到 Remote（不再 remote:false）",
+      (window.localStorage.getItem("dsh:plugin-drop:diag") ?? "").includes("upgrade-remote-ready"),
+      window.localStorage.getItem("dsh:plugin-drop:diag"));
+
+    // 1. 徽章出现，且属于输入框所在的字段容器
+    assert("输入框右侧出现徽章", badge() !== null, badge() && badge().textContent);
+    assert("徽章文案说明可拖入", badge() !== null && badge().textContent === "可拖入 .tgz", badge() && badge().textContent);
+    assert("徽章挂在字段容器里", badge() !== null && badge().parentElement.id === "field");
+    assert("字段容器打上定位标记", document.getElementById("field").hasAttribute("data-dsh-drop-field"));
+    assert("诊断已写入 localStorage", window.localStorage.getItem("dsh:plugin-drop:diag") !== null);
+
+    // 2. 徽章几何：贴输入框右侧、垂直居中对齐输入框
+    const input = spec();
+    const inputBox = input.getBoundingClientRect();
+    const badgeBox = badge().getBoundingClientRect();
+    assert("徽章在输入框内框的右半区", badgeBox.left > inputBox.left + inputBox.width / 2, `badge.left=${Math.round(badgeBox.left)} input.left=${Math.round(inputBox.left)}`);
+    assert("徽章右边缘留 14px", Math.abs(inputBox.right - badgeBox.right - 14) <= 1, `gap=${(inputBox.right - badgeBox.right).toFixed(1)}`);
+    assert("徽章垂直居中于输入框", Math.abs((badgeBox.top + badgeBox.bottom) / 2 - (inputBox.top + inputBox.bottom) / 2) <= 1.5,
+      `badge中心=${((badgeBox.top + badgeBox.bottom) / 2).toFixed(1)} input中心=${((inputBox.top + inputBox.bottom) / 2).toFixed(1)}`);
+    assert("徽章不拦截鼠标", getComputedStyle(badge()).pointerEvents === "none");
+
+    // 3. 输入框右侧留白让位给徽章（覆盖 DSH 原生 padding:0 14px）
+    assert("输入框右侧留白 100px", getComputedStyle(input).paddingRight === "100px", getComputedStyle(input).paddingRight);
+    assert("留白后仍容得下占位文案", input.clientWidth - 100 > 200, input.clientWidth);
+
+    // 4. 输入内容后徽章淡出、留白收回；清空后恢复
+    type("dsh-plugin-whale-pet");
+    assert("有内容时徽章隐藏", getComputedStyle(badge()).display === "none", getComputedStyle(badge()).display);
+    assert("有内容时留白收回 14px", getComputedStyle(spec()).paddingRight === "14px", getComputedStyle(spec()).paddingRight);
+    type("");
+    await sleep(20);
+    assert("清空后徽章恢复", getComputedStyle(badge()).display !== "none", getComputedStyle(badge()).display);
+
+    // 5. 拖动经过：拦截 + 显示提示层
+    const over = drag("dragover", spec(), fileOf("my-plugin.tgz", PATH));
+    assert("dragover 被拦截", over.defaultPrevented === true);
+    assert("拖动时显示提示层", overlay() !== null && overlay().hasAttribute("data-visible"));
+
+    // 6. 放下 .tgz：填入路径，徽章让位
+    const drop = drag("drop", spec(), fileOf("my-plugin.tgz", PATH));
+    assert("drop 被拦截", drop.defaultPrevented === true);
+    assert("路径已填入", spec().value === PATH, spec().value);
+    assert("拖动提示层已隐藏", overlay() !== null && !overlay().hasAttribute("data-visible"));
+    assert("派发了 input 事件", window.__test.inputEvents > 0, window.__test.inputEvents);
+    assert("填入后徽章隐藏", getComputedStyle(badge()).display === "none", getComputedStyle(badge()).display);
+
+    // 7. 放下非安装包：不填、徽章临时显示原因（即使输入框已有内容也要显形）
+    drag("drop", spec(), fileOf("photo.png", "C:\\tmp\\photo.png"));
+    assert("非 tgz 不填入", spec().value === PATH, spec().value);
+    assert("拒绝原因可见", getComputedStyle(badge()).display !== "none", getComputedStyle(badge()).display);
+    assert("拒绝原因文案", badge().textContent === "只支持 .tgz", badge().textContent);
+    await sleep(2500);
+    assert("原因 2.4 秒后还原", badge().textContent === "可拖入 .tgz", badge().textContent);
+    assert("还原后徽章重新让位", getComputedStyle(badge()).display === "none", getComputedStyle(badge()).display);
+
+    // 8. 非编辑阶段（安装中，输入框 disabled）不接管
+    const wizard = document.getElementById("wizard");
+    wizard.dataset.installPhase = "checking";
+    spec().disabled = true;
+    const busy = drag("drop", spec(), fileOf("my-plugin.tgz", PATH));
+    assert("安装中不拦截 drop", busy.defaultPrevented === false);
+    assert("安装中不显示提示层", overlay() !== null && !overlay().hasAttribute("data-visible"));
+    wizard.dataset.installPhase = "idle";
+    spec().disabled = false;
+    await sleep(30);
+    assert("恢复编辑态后徽章回来", badge() !== null);
+
+    // 9. 对话框关闭后不拦截
+    document.getElementById("dialog").remove();
+    const closed = drag("drop", document.body, fileOf("my-plugin.tgz", PATH));
+    assert("对话框关闭后不拦截 drop", closed.defaultPrevented === false);
+    await sleep(30);
+    assert("对话框关闭后徽章移除", document.querySelector(".dsh-plugin-drop-badge") === null);
+
+    // 10. React 回滚时的兜底（第一次 input 被吞掉，第二次 insertText 生效）
+    const dialog2 = document.createElement("div");
+    dialog2.className = "fO69Vq_installDialog";
+    dialog2.innerHTML = '<div data-install-phase="idle" id="wizard2"><div class="fO69Vq_installField" id="field2"><input type="text" id="spec2" value=""></div></div>';
+    document.body.appendChild(dialog2);
+    const spec2 = document.getElementById("spec2");
+    let attempts = 0;
+    spec2.addEventListener("input", () => {
+      attempts += 1;
+      if (attempts === 1) spec2.value = "";
+    });
+    drag("drop", spec2, fileOf("my-plugin.tgz", PATH));
+    await sleep(150);
+    assert("React 回滚时用 insertText 兜底", spec2.value === PATH, spec2.value);
+
+    // 11. 对话框没有 data-install-phase 时，退回按 installDialog 卡片识别
+    dialog2.remove();
+    const dialog3 = document.createElement("div");
+    dialog3.className = "fO69Vq_installDialog";
+    dialog3.innerHTML = '<div class="fO69Vq_installField" id="field3"><input type="text" id="spec3" value=""></div>';
+    document.body.appendChild(dialog3);
+    await sleep(60);
+    assert("无阶段属性也能出现徽章", badgeIn(document.getElementById("field3")) !== null);
+    drag("drop", document.getElementById("spec3"), fileOf("my-plugin.tgz", PATH));
+    assert("无阶段属性也能填入", document.getElementById("spec3").value === PATH, document.getElementById("spec3").value);
+
+    // 12. React 把徽章节点删掉后会补回
+    badgeIn(document.getElementById("field3")).remove();
+    const filler = document.createElement("span");
+    dialog3.appendChild(filler);
+    await sleep(60);
+    assert("徽章被删除后自动补回", badgeIn(document.getElementById("field3")) !== null);
+
+    // 13. 路径桥缺失：仍然安装，但给出可见原因，不填错东西
+    delete window.__DSH_HOST_PATHS__;
+    const before = document.getElementById("spec3").value;
+    drag("drop", document.getElementById("spec3"), fileOf("my-plugin.tgz", PATH));
+    assert("无路径桥时不填入", document.getElementById("spec3").value === before, document.getElementById("spec3").value);
+    assert("无路径桥时给出原因", badgeIn(document.getElementById("field3")).textContent === "拖入不可用",
+      badgeIn(document.getElementById("field3")).textContent);
+    window.__DSH_HOST_PATHS__ = { pathFor(file) { return file.__testPath === undefined ? "" : file.__testPath; } };
+
+    // 14. 安装同名 tgz：先卸载旧版，再把点击还给原流程
+    dialog3.remove();
+    const upDialog = document.createElement("div");
+    upDialog.className = "fO69Vq_installDialog";
+    upDialog.innerHTML = '<div data-install-phase="idle" id="wizard-up"><div class="fO69Vq_installField" id="field-up"><input type="text" id="spec-up" value=""></div><button type="button" class="fO69Vq_wide" id="run-up">安装</button><p class="fO69Vq_installSafety"><span class="fO69Vq_installSafetyText"><span id="safety-1">请确认插件来源可信。插件在本机以你的权限运行。</span><span id="safety-2">插件安装后，暂不支持自动更新。若需升级，请先卸载再安装新版，后续版本会持续改善升级体验。</span></span></p></div>';
+    document.body.appendChild(upDialog);
+    const upInput = document.getElementById("spec-up");
+    const upButton = document.getElementById("run-up");
+    let runs = 0;
+    let lastPrevented = null;
+    upButton.addEventListener("click", (event) => { runs += 1; lastPrevented = event.defaultPrevented; });
+
+    /**
+     * 准备一个用例：换掉 fake 宿主的库存、通知插件"变了"、把 spec 填进去并等它预读完库存。
+     * 预读本身会调一次 listBundles（这就是"点下去不用再等"的来源），所以把它从断言里滤掉。
+     */
+    async function stage(bundles, specValue) {
+      manager.reset(bundles);
+      if (changedCb !== null) changedCb();
+      upInput.value = specValue;
+      upInput.dispatchEvent(new Event("input", { bubbles: true }));
+      await sleep(220);
+      manager.calls = [];
+      runs = 0;
+      lastPrevented = null;
+    }
+    await sleep(30);
+    assert("升级用的对话框已就位", document.querySelector("#wizard-up .dsh-plugin-drop-badge") !== null);
+
+    // 14.1 已安装同名 → 同步挡下 + 同一拍给反馈 → 卸载 → 补一次点击
+    await stage([{ name: "dsh-ui-theme-azure", version: "3.2.2", removable: true, installed: true }],
+      "C:\\work\\plugins\\dsh-ui-theme-azure-3.3.0.tgz");
+    upButton.click();
+    assert("同名已装时当场挡下这次点击", runs === 0, runs);
+    assert("挡下的同一拍按钮就置灰", upButton.disabled === true, upButton.disabled);
+    assert("挡下的同一拍按钮换了文案", upButton.textContent !== "安装", upButton.textContent);
+    await sleep(150);
+    assert("卸载了旧版", manager.calls.includes("remove:dsh-ui-theme-azure"), manager.calls.join(","));
+    assert("库存已预读，点击时不再多查一趟", !manager.calls.includes("list"), manager.calls.join(","));
+    assert("卸载后把点击补了一次", runs === 1, runs);
+    assert("补完点击后按钮交还 React（文案与可用状态复原）",
+      upButton.textContent === "安装" && upButton.disabled === false, `${upButton.textContent}/${upButton.disabled}`);
+    assert("徽章就地显示正在装新版", badge() !== null && badge().textContent.includes("正在安装新版"), badge() && badge().textContent);
+    assert("诊断记录 upgrade 流程", (window.localStorage.getItem("dsh:plugin-drop:diag") ?? "").includes("upgrade-uninstalled"));
+
+    // 14.2 没有同名包 → 一次都不拦：同一拍就落到 DSH 自己的处理函数上（这条就是"按钮不卡顿"的回归测试）
+    await stage([], "C:\\tmp\\nobody-here-9.9.9.tgz");
+    upButton.click();
+    assert("没有同名包时同拍就放行", runs === 1, runs);
+    assert("没有同名包时没被 preventDefault", lastPrevented === false, lastPrevented);
+    assert("没有同名包时一次都不查已装列表", manager.calls.length === 0, manager.calls.join(","));
+    assert("没有同名包时按钮状态没被我们碰过",
+      upButton.disabled === false && upButton.textContent === "安装", `${upButton.textContent}/${upButton.disabled}`);
+
+    // 14.3 卸载失败 → 不放行，说清原因，并把按钮还回去
+    await stage([{ name: "dsh-ui-theme-azure", version: "3.2.2", removable: true, installed: true }], "C:\\tmp\\dsh-ui-theme-azure-3.3.0.tgz");
+    manager.removeOk = false;
+    upButton.click();
+    await sleep(150);
+    assert("卸载失败时不放行安装", runs === 0, runs);
+    assert("卸载失败给出原因", toast() !== null && toast().textContent.includes("卸载旧版失败"), toast() && toast().textContent);
+    assert("卸载失败后按钮恢复可用", upButton.disabled === false, upButton.disabled);
+
+    // 14.4 不可卸载的包 → 完全不拦（不闪"正在卸载旧版"），只提一句
+    await stage([{ name: "dsh-ui-theme-azure", version: "3.2.2", removable: false, installed: true }], "C:\\tmp\\dsh-ui-theme-azure-3.3.0.tgz");
+    upButton.click();
+    assert("不可卸载时同拍放行", runs === 1, runs);
+    assert("不可卸载时按钮状态没被碰过", upButton.disabled === false, upButton.disabled);
+    assert("不可卸载时不调用卸载", !manager.calls.some((call) => call.startsWith("remove:")), manager.calls.join(","));
+
+    // 14.5 不是本地 tgz（包名 spec）→ 完全不拦
+    await stage([{ name: "dsh-plugin-whale-pet", version: "1.0.0", removable: true, installed: true }], "dsh-plugin-whale-pet");
+    upButton.click();
+    assert("包名 spec 不触发升级流程", manager.calls.length === 0, manager.calls.join(","));
+    assert("包名 spec 直接放行", runs === 1, runs);
+
+    // 14.6 Enter 提交也走同一条路
+    await stage([{ name: "dsh-ui-theme-azure", version: "3.2.2", removable: true, installed: true }], "C:\\tmp\\dsh-ui-theme-azure-3.3.0.tgz");
+    upInput.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    await sleep(150);
+    assert("Enter 也会卸载旧版", manager.calls.includes("remove:dsh-ui-theme-azure"), manager.calls.join(","));
+    assert("Enter 之后补了一次点击", runs === 1, runs);
+
+    // 14.7 拿不到 Remote → 完全不介入
+    const savedManager = remoteApi.pluginManager;
+    delete remoteApi.pluginManager;
+    manager.reset([{ name: "dsh-ui-theme-azure", version: "3.2.2", removable: true, installed: true }]);
+    upInput.value = "C:\\tmp\\dsh-ui-theme-azure-3.3.0.tgz";
+    runs = 0;
+    upButton.click();
+    await sleep(40);
+    assert("无 Remote 时不查目录", manager.calls.length === 0, manager.calls.join(","));
+    assert("无 Remote 时直接放行", runs === 1, runs);
+    remoteApi.pluginManager = savedManager;
+
+    // 14.8 按钮已经不在了（对话框被收起）→ 直接走 Remote 装完
+    await stage([{ name: "dsh-ui-theme-azure", version: "3.2.2", removable: true, installed: true }], "C:\\tmp\\dsh-ui-theme-azure-3.3.0.tgz");
+    upButton.click();
+    upButton.remove();
+    await sleep(150);
+    assert("按钮消失时改为直接安装", manager.calls.some((call) => call.startsWith("install:")), manager.calls.join(","));
+    assert("直接安装时启用新包", manager.calls.includes("install:C:\\tmp\\dsh-ui-theme-azure-3.3.0.tgz:enabled"), manager.calls.join(","));
+
+    // 15. 对话框底部的「升级说明」被改写成现在实际的做法
+    const safety1 = document.getElementById("safety-1");
+    const safety2 = document.getElementById("safety-2");
+    const ORIGINAL_NOTICE = "插件安装后，暂不支持自动更新。若需升级，请先卸载再安装新版，后续版本会持续改善升级体验。";
+    await sleep(60);
+    assert("升级说明已改写", safety2.textContent.includes("自动卸载旧版再装"), safety2.textContent);
+    assert("改写后不再说「暂不支持自动更新」", !safety2.textContent.includes("暂不支持自动更新"), safety2.textContent);
+    assert("安全提示第一句保持原文", safety1.textContent.includes("请确认插件来源可信"), safety1.textContent);
+
+    // 15.1 React 把文案写回原文 → 再改一次
+    safety2.textContent = ORIGINAL_NOTICE;
+    await sleep(80);
+    assert("文案被写回后自动补改", safety2.textContent.includes("自动卸载旧版再装"), safety2.textContent);
+
+    // 15.2 英文界面 → 换英文新文案
+    safety2.textContent = "Plugins cannot be updated automatically for now. To upgrade, uninstall first and install the new version.";
+    await sleep(80);
+    assert("英文原文换成英文新文案", safety2.textContent.startsWith("To upgrade from a local .tgz"), safety2.textContent);
+
+    // 15.3 不认识的文案 → 一个字都不动
+    safety2.textContent = "未来某个版本会写别的说明。";
+    await sleep(80);
+    assert("不认识的文案不碰", safety2.textContent === "未来某个版本会写别的说明。", safety2.textContent);
+
+    // 16. 卸载后彻底消失
+    cleanups[0]();
+    assert("卸载后提示语还原", safety2.textContent === ORIGINAL_NOTICE, safety2.textContent);
+    assert("卸载后徽章消失", document.querySelector(".dsh-plugin-drop-badge") === null);
+    assert("卸载后字段标记清除", document.querySelector("[data-dsh-drop-field]") === null);
+    assert("卸载后提示层移除", document.getElementById("dsh-plugin-drop-overlay") === null);
+    assert("卸载后提示条移除", document.getElementById("dsh-plugin-drop-toast") === null);
+    manager.reset([{ name: "dsh-ui-theme-azure", version: "3.2.2", removable: true, installed: true }]);
+    upButton.click();
+    await sleep(40);
+    assert("卸载后不再拦截安装", manager.calls.length === 0, manager.calls.join(","));
+    const gone = drag("drop", document.body, fileOf("my-plugin.tgz", PATH));
+    assert("卸载后不再拦截 drop", gone.defaultPrevented === false);
+  } catch (error) {
+    steps.push({ name: "测试脚本异常", ok: false, extra: String(error && error.stack || error) });
+  }
+
+  const failed = steps.filter((s) => !s.ok);
+  const summary = { ok: failed.length === 0, total: steps.length, failed: failed.length, steps };
+  document.getElementById("result").textContent = JSON.stringify(summary, null, 2);
+  await fetch("/report", { method: "POST", body: JSON.stringify(summary) });
+})();
+</script>
+</body>
+</html>
+

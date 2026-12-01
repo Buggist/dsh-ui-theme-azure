@@ -1,0 +1,369 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>plugin-uninstall harness</title>
+<style>
+  body { margin: 0; padding: 24px; font: 14px/20px system-ui, sans-serif; }
+  .xxx_cardEnd { display: inline-flex; align-items: center; gap: 8px; z-index: 1; position: relative; }
+  .xxx_cardHead { display: flex; align-items: center; gap: 14px; padding: 8px; }
+  .xxx_switch { width: 36px; height: 20px; border-radius: 10px; border: 0; background: #4176e6; }
+  .xxx_cardOpen { border: 0; background: none; font: inherit; }
+  .fake-btn { border: 0.5px solid #ccc; background: transparent; }
+  .fake-btn.outline { border-style: solid; }
+</style>
+</head>
+<body>
+<div id="app">
+  <section data-plugin-panel>
+    <header>
+      <h1>插件</h1>
+      <div class="xxx_toolbar">
+        <button type="button" class="xxx_iconButton" aria-busy="false" aria-label="刷新">↻</button>
+        <button type="button" class="xxx_addButton">添加插件</button>
+      </div>
+    </header>
+
+    <section class="xxx_group" data-plugin-scope="global" data-plugin-group="official">
+      <div class="xxx_groupHead"><h3>官方插件</h3><span data-plugin-count="2">2</span></div>
+      <ul class="xxx_cards">
+        <li class="xxx_card xxx_cardLink" data-plugin-item="vision"><div class="xxx_cardHead">
+          <div class="xxx_cardMain"><button class="xxx_cardOpen">视觉</button></div>
+        </div></li>
+        <li class="xxx_card xxx_cardLink" data-plugin-package="dsh-official-optional" data-plugin-status="disabled">
+          <div class="xxx_cardHead">
+            <div class="xxx_cardMain"><div class="xxx_titleRow"><button class="xxx_cardOpen">官方可选包</button></div></div>
+            <div class="xxx_cardEnd"><button type="button" class="xxx_switch" role="switch" aria-checked="false"></button></div>
+          </div>
+        </li>
+      </ul>
+    </section>
+
+    <section class="xxx_group" data-plugin-scope="global" data-plugin-group="bundles">
+      <div class="xxx_groupHead"><h3>已安装</h3><span data-plugin-count="3">3</span></div>
+      <ul class="xxx_cards">
+        <li class="xxx_card xxx_cardLink" data-plugin-package="dsh-alpha" data-plugin-status="running" id="card-alpha">
+          <div class="xxx_cardHead">
+            <div class="xxx_cardMain">
+              <div class="xxx_titleRow"><button class="xxx_cardOpen">alpha</button></div>
+              <span class="xxx_cardDesc">alpha 的说明</span>
+            </div>
+            <div class="xxx_cardEnd"><button type="button" class="xxx_switch" role="switch" aria-checked="true"></button></div>
+          </div>
+        </li>
+        <li class="xxx_card xxx_cardLink" data-plugin-package="dsh-beta" data-plugin-status="running" id="card-beta">
+          <div class="xxx_cardHead">
+            <div class="xxx_cardMain">
+              <div class="xxx_titleRow"><button class="xxx_cardOpen">beta</button></div>
+            </div>
+            <div class="xxx_cardEnd"><button type="button" class="xxx_switch" role="switch" aria-checked="true"></button></div>
+          </div>
+        </li>
+        <li class="xxx_card xxx_cardLink" data-plugin-package="dsh-gamma" data-plugin-status="problem" id="card-gamma">
+          <div class="xxx_cardHead">
+            <div class="xxx_cardMain">
+              <div class="xxx_titleRow"><button class="xxx_cardOpen">gamma</button></div>
+            </div>
+            <div class="xxx_cardEnd"><button type="button" class="xxx_switch" role="switch" aria-checked="false"></button></div>
+          </div>
+        </li>
+      </ul>
+    </section>
+  </section>
+</div>
+<pre id="result">running…</pre>
+<script>
+  window.__ModuleLoader__ = { rows: [], load(row) { this.rows.push(row); } };
+  window.__test = {
+    requires: [],
+    listCalls: 0,
+    removed: [],
+    onChanged: null,
+    /** 每次卸载由它决定返回什么（可以是 Promise） */
+    handler: () => ({ ok: true, value: { application: "applied" } }),
+    bundles: [
+      { name: "dsh-alpha", installed: true, removable: true, enabled: true, optional: false },
+      { name: "dsh-beta", installed: true, removable: false, enabled: true, optional: false },
+      { name: "dsh-official-optional", installed: false, removable: false, enabled: false, optional: true }
+    ]
+  };
+
+  /* ── 极简 React 替身：只实现这个组件用到的部分 ──
+     createElement + createRoot.render，函数组件就地展开，宿主元素真的建出来、
+     onClick 真的挂上监听，所以 harness 点的是真 DOM 按钮。 */
+  const FakeReact = {
+    createElement(type, props, ...children) {
+      const merged = Object.assign({}, props);
+      if (children.length === 1) merged.children = children[0];
+      else if (children.length > 1) merged.children = children;
+      return { type, props: merged };
+    }
+  };
+
+  function renderNode(node) {
+    if (node === null || node === undefined || node === false || node === true) return null;
+    if (typeof node === "string" || typeof node === "number") return document.createTextNode(String(node));
+    if (Array.isArray(node)) {
+      const fragment = document.createDocumentFragment();
+      for (const child of node) {
+        const rendered = renderNode(child);
+        if (rendered !== null) fragment.appendChild(rendered);
+      }
+      return fragment;
+    }
+    const { type, props } = node;
+    if (typeof type === "function") return renderNode(type(props));
+    // forwardRef 组件：type 是个对象，渲染函数藏在 .render 里（React 就是这么干的）
+    if (type !== null && typeof type === "object" && typeof type.render === "function") return renderNode(type.render(props));
+    const element = document.createElement(type);
+    for (const [key, value] of Object.entries(props || {})) {
+      if (key === "children" || key === "key") continue;
+      if (key === "className") { element.className = value; continue; }
+      if (key.startsWith("on") && typeof value === "function") {
+        element.addEventListener(key.slice(2).toLowerCase(), value);
+        continue;
+      }
+      if (value === false || value === null || value === undefined) continue;
+      element.setAttribute(key, value === true ? "" : String(value));
+    }
+    const kids = props ? props.children : undefined;
+    if (kids !== undefined) {
+      for (const child of Array.isArray(kids) ? kids : [kids]) {
+        const rendered = renderNode(child);
+        if (rendered !== null) element.appendChild(rendered);
+      }
+    }
+    return element;
+  }
+
+  function createRoot(container) {
+    return {
+      render(tree) {
+        container.textContent = "";
+        const rendered = renderNode(tree);
+        if (rendered !== null) container.appendChild(rendered);
+      },
+      unmount() {
+        container.textContent = "";
+      }
+    };
+  }
+
+  /* 这两个替身的 props 与真的 Button / Modal 一一对应（照着 ui-primitives 的源码抄的签名）。
+     Button 在真身里是 React.forwardRef 包出来的 —— typeof 是 "object"，不是 "function"；
+     3.8.0 就是在这里栽的（用 typeof 判"是不是函数"，把好好的 Button 判成不可用），
+     所以替身也必须长成 forwardRef 的样子，否则这个坑测不出来。 */
+  const FakeButton = {
+    $$typeof: Symbol.for("react.forward_ref"),
+    render(props) {
+      const rest = Object.assign({}, props);
+      const { variant, size, icon, className, children } = rest;
+      delete rest.variant; delete rest.size; delete rest.icon; delete rest.className; delete rest.children;
+      rest.className = ["fake-btn", variant, size, className].filter(Boolean).join(" ");
+      rest.children = [icon, children];
+      return { type: "button", props: rest };
+    }
+  };
+
+  function FakeModal(props) {
+    if (!props.open) return null;
+    return {
+      type: "div",
+      props: {
+        role: "dialog",
+        "aria-modal": "true",
+        "aria-label": props.title,
+        "data-fake-modal": "",
+        children: [
+          { type: "h2", props: { children: props.title } },
+          { type: "p", props: { children: props.description } },
+          { type: "button", props: { type: "button", "aria-label": props.closeLabel, onClick: props.onClose, children: "×" } },
+          { type: "div", props: { className: "fake-footer", children: props.footer } }
+        ]
+      }
+    };
+  }
+
+  function FakeIcon() {
+    return { type: "svg", props: { className: "fake-icon" } };
+  }
+
+  window.__makeRequire = () => (specifier) => {
+    window.__test.requires.push(specifier);
+    if (specifier === "react") return FakeReact;
+    if (specifier === "react-dom/client") return { createRoot };
+    if (specifier === "@deepseek-ai/dsh-client-ui-primitives") {
+      return { Button: FakeButton, Modal: FakeModal, IconTrashOutlineRegular: FakeIcon };
+    }
+    throw new Error("unexpected require: " + specifier);
+  };
+</script>
+<script src="/client.js"></script>
+<script>
+(async function () {
+  const steps = [];
+  const assert = (name, ok, extra) => steps.push({ name, ok: !!ok, extra: extra === undefined ? "" : String(extra) });
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const frames = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  const settle = async () => { await frames(); await sleep(30); await frames(); };
+
+  const slotIn = (id) => document.querySelector("#" + id + " [data-dsh-uninstall]");
+  const buttonIn = (id) => document.querySelector("#" + id + " [data-dsh-uninstall] button");
+  const cardEnd = (id) => document.querySelector("#" + id + ' [class*="cardEnd"]');
+  const dialogEl = () => document.querySelector('[data-fake-modal]');
+  const toast = () => document.getElementById("dsh-plugin-uninstall-toast");
+  const footerButtons = () => dialogEl() === null ? [] : [...dialogEl().querySelectorAll(".fake-footer button")];
+
+  try {
+    const row = window.__ModuleLoader__.rows[0];
+    assert("模块已注册", row !== undefined && row.id === "dsh-ui-theme-azure-plugin-uninstall", row && row.id);
+
+    const mod = row.factory(window.__makeRequire());
+    assert("声明了 remote 与 remote.pluginManager", Array.isArray(mod.inject)
+      && mod.inject.includes("remote") && mod.inject.includes("remote.pluginManager"), JSON.stringify(mod.inject));
+
+    const remote = {
+      pluginManager: {
+        listBundles: async () => { window.__test.listCalls += 1; return { ok: true, value: window.__test.bundles }; },
+        removeBundle: (name) => { window.__test.removed.push(name); return window.__test.handler(name); }
+      },
+      $on: (name, cb) => { if (name === "plugin-manager/changed") window.__test.onChanged = cb; return () => { window.__test.onChanged = null; }; }
+    };
+    const ctx = {
+      remote,
+      effect(fn) { this.cleanups = this.cleanups || []; this.cleanups.push(fn()); },
+      inject(deps, cb) { return cb({ remote }); }
+    };
+
+    mod.apply(ctx);
+    await settle();
+    await settle();
+
+    // 1. 用的就是 DSH 那三个模块键
+    const requires = window.__test.requires;
+    assert("只 require 了 react / react-dom/client / primitives 三个",
+      requires.includes("react") && requires.includes("react-dom/client")
+      && requires.includes("@deepseek-ai/dsh-client-ui-primitives"), JSON.stringify([...new Set(requires)]));
+    assert("读过一次库存", window.__test.listCalls >= 1, window.__test.listCalls);
+
+    // 2. 谁有按钮
+    assert("已安装卡片都有按钮", buttonIn("card-alpha") !== null && buttonIn("card-beta") !== null && buttonIn("card-gamma") !== null);
+    assert("未安装的官方可选包没有按钮",
+      document.querySelector('[data-plugin-package="dsh-official-optional"] [data-dsh-uninstall]') === null);
+    assert("官方条目（data-plugin-item）没有按钮",
+      document.querySelector('[data-plugin-item="vision"] [data-dsh-uninstall]') === null);
+
+    // 3. 位置与外观
+    const alphaSlot = slotIn("card-alpha");
+    assert("按钮容器是 cardEnd 的第一个子节点（开关左侧）",
+      cardEnd("card-alpha").firstElementChild === alphaSlot, cardEnd("card-alpha").firstElementChild.tagName);
+    assert("开关仍排在按钮之后",
+      cardEnd("card-alpha").lastElementChild.classList.contains("xxx_switch"), cardEnd("card-alpha").lastElementChild.className);
+    const alphaButton = buttonIn("card-alpha");
+    assert("按钮文案是「卸载」", alphaButton.textContent.trim() === "卸载", JSON.stringify(alphaButton.textContent));
+    assert("按钮带详情页那个 danger 覆盖类", alphaButton.classList.contains("dsh-uninstall-danger"), alphaButton.className);
+    assert("按钮用的是 outline + sm（与详情页一致）",
+      alphaButton.classList.contains("outline") && alphaButton.classList.contains("sm"), alphaButton.className);
+    assert("按钮带垃圾桶图标", alphaButton.querySelector(".fake-icon") !== null);
+    assert("可卸载的 title 是「卸载 包名」", alphaButton.title === "卸载 dsh-alpha", alphaButton.title);
+
+    // 4. 受保护的包
+    const betaButton = buttonIn("card-beta");
+    assert("受保护的包是禁用态", betaButton.hasAttribute("disabled"), betaButton.outerHTML.slice(0, 80));
+    assert("受保护的包给出原因", betaButton.title === "插件管理所需，不能卸载", betaButton.title);
+    betaButton.click();
+    await settle();
+    assert("点禁用按钮不会弹确认框", dialogEl() === null);
+
+    // 5. 弹确认框（原样的文案与按钮）
+    alphaButton.click();
+    await settle();
+    const dialog = dialogEl();
+    assert("点按钮弹出确认框", dialog !== null);
+    assert("标题与详情页一致", dialog !== null && dialog.getAttribute("aria-label") === "卸载「dsh-alpha」？",
+      dialog && dialog.getAttribute("aria-label"));
+    assert("描述与详情页一致", dialog !== null && dialog.textContent.includes("卸载后它提供的功能会消失。"));
+    const buttons = footerButtons();
+    assert("底部是「取消」「卸载」两颗按钮",
+      buttons.length === 2 && buttons[0].textContent.trim() === "取消" && buttons[1].textContent.trim() === "卸载",
+      buttons.map((b) => b.textContent.trim()).join("|"));
+    assert("确认按钮带主按钮的 danger 覆盖类", buttons[1].classList.contains("dsh-uninstall-confirm"), buttons[1].className);
+
+    // 6. 取消
+    window.__test.removed.length = 0;
+    buttons[0].click();
+    await settle();
+    assert("取消后确认框关闭", dialogEl() === null);
+    assert("取消不会发起卸载", window.__test.removed.length === 0);
+
+    // 7. 确认 → 真的卸载
+    alphaButton.click();
+    await settle();
+    footerButtons()[1].click();
+    await settle();
+    assert("确认后调用 removeBundle", window.__test.removed.length === 1 && window.__test.removed[0] === "dsh-alpha",
+      JSON.stringify(window.__test.removed));
+    assert("确认后确认框关闭", dialogEl() === null);
+    assert("成功后给出提示", toast() !== null && toast().textContent.includes("已卸载"), toast() && toast().textContent);
+
+    // 8. 卸载进行中按钮置灰
+    let release = null;
+    window.__test.handler = () => new Promise((resolve) => { release = resolve; });
+    const gammaButton = buttonIn("card-gamma");
+    gammaButton.click();
+    await settle();
+    footerButtons()[1].click();
+    await settle();
+    assert("卸载进行中时按钮被禁用", buttonIn("card-gamma").hasAttribute("disabled"), buttonIn("card-gamma").outerHTML.slice(0, 80));
+    release({ ok: false, error: { code: "stop-profile" } });
+    await settle();
+    assert("卸载失败时把错误码说出来",
+      toast() !== null && toast().hasAttribute("data-error") && toast().textContent.includes("stop-profile"),
+      toast() && toast().textContent);
+    assert("失败后按钮恢复可用", !buttonIn("card-gamma").hasAttribute("disabled"));
+
+    // 9. 需要重启才生效
+    window.__test.handler = () => ({ ok: true, value: { application: "restart-required" } });
+    buttonIn("card-gamma").click();
+    await settle();
+    footerButtons()[1].click();
+    await settle();
+    assert("需要重启时提示里要说重启",
+      toast() !== null && toast().textContent.includes("重启"), toast() && toast().textContent);
+
+    // 10. 宿主广播会作废库存
+    const before = window.__test.listCalls;
+    window.__test.onChanged();
+    await settle();
+    assert("宿主 changed 广播后重读库存", window.__test.listCalls > before, `${before} → ${window.__test.listCalls}`);
+
+    // 11. React 重渲染冲掉节点后要补回来（且只补一份）
+    const end = cardEnd("card-gamma");
+    end.innerHTML = '<button type="button" class="xxx_switch" role="switch" aria-checked="false"></button>';
+    assert("模拟重渲染后容器确实没了", slotIn("card-gamma") === null);
+    await settle();
+    assert("重渲染后容器自动补回", slotIn("card-gamma") !== null);
+    assert("补回来仍在开关左侧且只有一份",
+      end.firstElementChild === slotIn("card-gamma") && end.querySelectorAll("[data-dsh-uninstall]").length === 1,
+      `${end.children.length} 个子节点`);
+
+    // 12. 关掉组件
+    for (const fn of ctx.cleanups) fn();
+    await settle();
+    assert("关掉组件后按钮全部撤掉", document.querySelectorAll("[data-dsh-uninstall]").length === 0);
+    assert("关掉组件后样式与提示条也走了",
+      document.getElementById("dsh-plugin-uninstall-style") === null && toast() === null);
+    assert("关掉组件后对话框宿主也走了", document.querySelectorAll('[data-plugin="dsh-ui-theme-azure-plugin-uninstall"]').length === 0);
+  } catch (error) {
+    steps.push({ name: "harness 抛异常", ok: false, extra: String((error && error.stack) || error) });
+  }
+
+  const failed = steps.filter((step) => !step.ok);
+  document.getElementById("result").textContent = steps
+    .map((step) => `${step.ok ? "PASS" : "FAIL"}  ${step.name}${step.extra ? "  [" + step.extra + "]" : ""}`)
+    .join("\n") + `\n\n${steps.length - failed.length}/${steps.length} 通过`;
+  await fetch("/report", { method: "POST", body: JSON.stringify({ total: steps.length, failed: failed.length, steps }) });
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,484 @@
+# 变更记录
+
+按版本从新到旧。当前版本号见 [`package.json`](./package.json)。
+
+每条都写了「现象 / 原因 / 做法 / 怎么验证的」：这个插件大量依赖 DSH 内部的类名后缀与 `data-*` 属性，
+改动背后的原因往往比改动本身更重要——DSH 一升级，先看这里能省掉重新调查的时间。
+
+版本号规则：三个主题组件、五个桌面组件与组合包共用同一个版本号，由 `node tools/release.mjs <版本>` 一起对齐。
+
+---
+
+## 3.10.2 改动：拖一个 tgz 就能装（自包含组合包）
+
+现象（用户报的）：把组合包的 tgz 拖进「添加插件」再点安装，装不上。根因是组合包对八个组件的依赖写成了
+`file:./dists/xxx.tgz`，而 pnpm 解析依赖包内部相对 `file:` 时，基准是**安装方**目录（profile），
+不是被装的包——实测直接 `ENOENT ...\profiles\desktop\dists\dsh-ui-theme-azure-sidebar-3.10.1.tgz`。
+走 `github:` / `git+https:` 安装在同一处失败。也就是说：一个 tgz 里只要带 `file:` 子依赖，就装不出来。
+
+做法：把这件「手工解包 + 把组件放回包里」的活从用户手里拿走，交给发版脚本。
+
+- `tools/release.mjs` 增加装配步骤：临时目录里放好 `lib/`、`cordis.patch.yml`、README、LICENSE，
+  再把八个组件的源码目录复制进 `node_modules/dsh-ui-theme-azure-*`；`package.json` 里依赖改成版本号，
+  并加 `bundledDependencies`；然后 `npm pack` 出**自包含** tgz（约 63 KB，内含八个组件）；
+- 仓库里的 `package.json` 保持相对 `file:./dists/...` 依赖不变（那是给「目录安装」用的），
+  自包含只发生在发版产物的装配副本里；
+- 为什么这样能被加载：DSH 的 Loader 用**补丁文件所在目录**作为行名解析基准
+  （`vendor/include`：`ctx.baseUrl = new URL('.', 补丁文件)`），八行从组合包目录出发先命中
+  `组合包/node_modules/<包>`；浏览器半同理（`client/modules` 用同一个 baseUrl 调 `resolveSync`，
+  再向上找名字匹配的 `package.json`）；
+- `tools/publish.mjs` 相应简化：npm 上只需要发**一个**包（组件已装在它的 `node_modules/` 里），
+  不再需要「先发八个组件、再发组合包」。
+
+验证（在干净目录里模拟真实安装，不碰本机 DSH）：
+
+- `pnpm add file:<自包含 tgz>`：装成功，`node_modules/dsh-ui-theme-azure/node_modules/` 下八个组件齐全；
+- 以补丁文件为基准解析八个包名：全部命中 `lib/index.js`，且每个包都有 `dsh.client.platform === "web"`
+  与可读的 `exports["./client"]`——host 半与 client 半都能找到；
+- `pnpm add file:<薄 tgz>`（3.10.1 那种）仍然复现 `ENOENT`，反向确认这次的修法确实是对因下药；
+- `tools/publish.mjs --dry-run`：自检产物含 8 个组件并通过 npm 打包校验。
+
+**实机验证（用户机器，2026-11-29）**：把自包含 tgz 拖进「添加插件」→ 安装 → **重启 DSH** → 主题生效。
+安装日志 `+ dsh-ui-theme-azure … Packages: +1`，profile 里组合包自带的 `node_modules/` 八个组件齐全，
+从补丁文件位置解析 8/8 命中。
+
+这次实机验证还暴露了第一版没写到的一条：**不重启会「装成功但界面无效」**。原因是客户端模块把
+「包名 → `client.js` 路径」缓存到进程重启（`client/modules` 源码注释：owning-tree base URL *until restart*），
+而 3.10.2 恰好改变了客户端文件的落点（从 profile 平铺 → 组合包自带的 `node_modules/`），
+旧路径失效后那几行被静默摘掉：host 半还在跑、浏览器半没有加载，于是不报错、只是蓝色消失。
+已在 README 安装第 3 步与 DEVELOPMENT 第 9 条坑里写明「装完必须完全退出再打开」。
+
+---
+
+## 3.10.1 改动：为开源做的一次整理（功能零变化）
+
+这一版没有改任何组件行为，只把仓库整理成可以公开的样子。所有组件代码与 3.10.0 逐字节相同。
+
+**许可与元数据**
+
+- 新增 `LICENSE`（MIT，© 2026 zihe liu）；
+- 九个 `package.json` 补齐 `license` / `author` / `repository` / `homepage` / `bugs`，并去掉 `private: true`
+  （否则 npm 发布会被拒绝）；
+- 新增 `CHANGELOG.md`（就是本文件，从 README 里抽出来）、`DEVELOPMENT.md`（原 `HANDOFF.md`，去掉本机路径）、
+  `CONTRIBUTING.md`、`.gitignore`、`.gitattributes`、`.editorconfig`、`.github/workflows/ci.yml`。
+
+**安装形态（重要）**
+
+- 组合包对组件的依赖从**绝对** `file:C:/Users/.../dists/*.tgz` 改成**相对** `file:./dists/*.tgz`：
+  绝对路径只在一台机器上成立，相对路径才能让「clone 下来用 `file:` 目录安装」在任何机器上都装得上；
+- 同时实测确认了两条走不通的路，写进 README 与 DEVELOPMENT：
+  单个组合包 tgz、`github:`/`git+https:` 安装都会因为「包内相对 `file:` 依赖按导入方目录解析」而 `ENOENT`；
+- `tools/release.mjs` 增加「清掉旧版本 tarball」：`dists/` 是要提交进仓库的，只保留当前版本这一套。
+
+**测试与预览图**
+
+- 六个 harness（`harness-*.html`）与通用跑法 `test/run-harness.mjs` 进仓库，夹具图片随仓库提供；
+  跑分：composer 7/7、image-menu 44/44、plugin-uninstall 38/38、file-drag 39/39、plugin-drop 83/83、motion 10/10；
+- 新增 `test/preview/` 与 `tools/capture-previews.mjs`：用无头浏览器渲染 README 里的五张预览图，
+  页面是假骨架但样式来自组件本身，不含任何真实会话内容。
+
+**新增脚本**
+
+- `tools/publish.mjs`：发布九个包到 npm（`--dry-run` 可先自检）。发布组合包时会临时把依赖改写成
+  `^<版本>`，发完在 `finally` 里改回来——npm 上不能有 `file:` 依赖，仓库里需要它。
+
+---
+
+## 3.10.0 改动：让「进行中」的圆圈转起来
+
+现象：会话正在处理、任务正在执行时，旁边那个小圆圈是**静止**的，看着像卡死了。
+
+**先说结论：这不是 DSH 的 bug，是这台机器的系统设置。**
+我用 P/Invoke 查了 Windows 的 `SPI_GETCLIENTAREAANIMATION`，返回 `false` ——
+也就是「设置 → 辅助功能 → 视觉效果 → 动画效果」是**关**着的。Chromium 据此报告
+`prefers-reduced-motion: reduce`，而 DSH 的 `StateDot` 样式里明确写了：
+
+```css
+@media (prefers-reduced-motion: reduce) {
+  .spinnerMotion, .spinnerArc { animation: none }   /* 用户要求减少动效，就不转 */
+  .spinnerArc { stroke-dasharray: 18 150; stroke-dashoffset: -3 }
+}
+```
+
+所以它是**按无障碍规范主动停掉的**。会话列表那个圈子、任务列表里「进行中」的圈子
+用的是同一个 `StateDot`，所以一起停。
+
+**两条路，你选一条：**
+
+| 做法 | 效果 |
+|---|---|
+| 打开 Windows「动画效果」 | 全系统动画恢复（窗口/菜单/滚动也会一起动） |
+| **装这一版，新组件 `ui-theme-azure-motion` 默认开** | 只把 DSH 的「进行中」转圈找回来，其它动效仍按系统设置；不想要了在【插件】页关掉这一行即可 |
+
+**它是怎么做的：** 只在 `prefers-reduced-motion: reduce` 这个分支里，给
+`[class*="_spinnerMotion"]` / `[class*="_spinnerArc"]` 重新挂上动画。两个细节：
+
+- **不复用 DSH 的 `@keyframes`**：它的名字带 CSS module 作用域后缀（`_dsh-state-dot-spin_1i3xo_1`），
+  哈希每次构建都变。这里自己定义 `az-state-dot-spin` / `az-state-dot-dash`，只依赖
+  `_spinnerMotion` / `_spinnerArc` 这两个稳定的类名后缀。
+- **只在 reduce 分支里生效**：正常机器上这份样式不产生任何效果（不改变现有行为）；
+  `StateDot` 自己的 `animation.startTime = 0` 相位对齐同样会作用到我们的动画上，多个转圈不会各转各的。
+
+验证：新增 `harness-motion.html` + `run-motion-harness.mjs`，用 Chromium 的
+`--force-prefers-reduced-motion` 把"系统关了动画"这个状态造出来，10 项断言全绿：
+装之前 `animation-name: none`（复现静止圈）+ dasharray 兜底值 `18 150`；
+装之后 `az-state-dot-spin` / `az-state-dot-dash`、1.5s / linear / infinite、dasharray 回到 `12 150`、
+`getAnimations()` 能数到 2 个（相位对齐可生效）；卸载后回到 `none`。
+
+## 3.9.2 改动：新会话的输入框也是淡蓝色了
+
+现象：已有会话里输入框是淡蓝的，**新会话首屏**却还是纯白。
+
+原因：输入卡片那两条规则（底色 + 外阴影）都挂在 `[data-phase="active"]` 上。
+那是 DSH 会话根节点的「有消息」状态；新会话首屏是 **`data-phase="hero"`**
+（输入区在页面中央、上方没有内容），于是两条规则整条失效，输入框退回主题白底。
+
+改法：把底色与外阴影从 phase 里摘出来，直接作用在 `[class*="_composerSeat"]` 上
+（双写类名保持原来的特异性 0,3,0，压过主题的卡片规则）。于是 `active` / `hero` / `settling`
+三种状态下输入框完全一致；过渡态也不会闪一下白底。
+
+`[data-phase="active"]` 只留在「顶边发丝线」那条上——它描述的是"输入区贴在会话底部"
+这件事，新会话首屏不需要（而且那条开关当前是关的）。
+
+验证：新增 `harness-composer.html` + `run-composer-harness.mjs`（7 项断言）——
+在 hero / active / settling 三种 phase 下断言卡片底色是 `#e6edf8`、外阴影是我们那条、
+深色下是 `#2f3746`、卸载后回到白底。反向验证：把选择器改回 `[data-phase="active"] …` →
+hero / settling / 深色 hero 三项立刻失败（正是用户看到白底的那种状态）。
+
+## 3.9.1 改动：拖不动的那几种"文件路径"渲染方式
+
+3.9.0 只处理了 `<a href>`。实际试下来拖不动，排查后补上三类：
+
+| 情况 | 3.9.1 的做法 |
+|---|---|
+| 链接被渲染成 `draggable="false"` | 只要 `href` 能解析出绝对路径，就**强制**改回可拖（否则 `dragstart` 根本不会触发） |
+| 文件路径渲染成 `<button>`（不是链接） | 只要按钮文案是文件名、且它自己带绝对路径的 `title`，就标记为可拖 |
+| 两者都不是（第三种渲染方式） | 认不出来时**不瞎猜**，但会把它的长相（标签名、class、title、href、outerHTML 片段）记进 `dsh:file-drag:probe`（最多 5 条），下次照着改 |
+
+探测是在 `pointerover` 上做的，只有"整段文案就是一个文件名"的元素才会被记，鼠标扫过就够了，不用点。
+
+## 3.9.0 改动：正文里的文件路径也能拖出去了
+
+AI 呈上文件有两种形式：**交付卡片**（带图标和元信息的那张卡）和**正文里的文件路径**（渲染成链接）。
+以前只有卡片能拖，现在两种都能拖。
+
+卡片靠 `data-presented-file` / `data-review-file` 钩子，路径在卡片里的 `title` 上；
+链接没有这些钩子，路径只在 `href` 上，所以按几种写法依次解析：
+
+| href 的写法 | 结果 |
+|---|---|
+| `C:/…/x.html`、`C:\…`、`\\server\share\…`、`/home/…` | 直接用 |
+| `/api/file?path=C%3A%5C…` | 解码 `path` 参数（图片和文档预览走这条） |
+| `file:///D:/out/x.html` | 去掉 scheme |
+| `dsh-resource://file/session/<sid>/<相对路径>` | 只有相对路径、拿不到 workspace 根 → **不接管** |
+| `https://…` | 不接管 |
+
+解析不出来时**什么都不做**，浏览器照旧拖那个链接（不会变成"拖了没反应"）；
+同时把前三条解析不了的 href 记进 `dsh:file-drag:diag`（`event: "link-unresolved"`），
+万一以后 DSH 换了链接写法，这个键里就有现成的证据。
+
+## 3.8.2 改动：让「安装」按钮一点就有反馈
+
+3.3.0 加了「同名包自动升级」之后，点「安装」会先僵住几百毫秒才变成「检查中…」。
+原因是拦截虽然是同步的，但"这个包是不是已经装过"要去问宿主——`listBundles()` 是一趟
+读 profile、逐个读 manifest、再算兼容性的 IPC；我们在等它回来才把点击还给 DSH 自己的流程。
+用户看到的就是"我到底点到了没有"。
+
+现在：
+
+| 情况 | 点下去那一刻发生什么 |
+|---|---|
+| 这个包**没装过**（绝大多数） | 一次 `preventDefault` 都不做，点击原样落到 DSH 自己的处理函数上，「检查中…」在**同一拍**出现，与没有本功能时完全一样 |
+| 装过、且可卸载 | 当场挡下，并在**同一拍**把按钮置灰、文案换成「正在卸载 3.8.1…」，卸载完再把点击还给原流程（React 随后会把按钮改回它自己的状态） |
+| 装过、但卸不掉 | 不拦，只提示一句「不能卸载，已按原流程安装」 |
+
+判断靠的是**预读的库存**：对话框一出现、输入框一有动静就在后台读一份，
+宿主一发 `plugin-manager/changed` 就作废。只有"对话框刚弹出就立刻点"（缓存还没回来）
+才会走回"先拦再查"的老路径，而那时按钮也是立刻就有反馈的。
+
+验证：harness 83 项断言全绿，其中新增一组**延迟契约**断言——同步断言（不等任何 `await`）
+点击当场落到原生处理函数（`runs === 1`）、没被 `preventDefault`、一次目录都没查；
+拦截路径则断言同一拍按钮已经 `disabled` 且文案已换。反向验证：关掉缓存快路径 → 5 项失败；
+去掉"按住按钮" → 2 项失败。
+
+## 3.8.0 改动：按钮和确认框都换成 DSH 自己的
+
+3.7.0 那套交互是我自己发明的（淡色垃圾桶图标 + 内联"再点一次确认卸载"），用起来像外挂。3.8.0 全部换成
+DSH 自己那套 —— 而且是**真的那套**，不是照着画。
+
+DSH 的客户端模块系统给每个插件包的 `require` 提供了一张静态表（web 前端产物里的 `staticModules`），
+里面本来就有这些种子词：
+
+```
+react、react/jsx-runtime、react-dom、react-dom/client、
+@deepseek-ai/cordis、@deepseek-ai/dsh-client-store、
+@deepseek-ai/dsh-client-ui-slots、@deepseek-ai/dsh-client-ui-primitives、
+@deepseek-ai/dsh-client-ui-dockkit
+```
+
+所以本组件直接 `require("@deepseek-ai/dsh-client-ui-primitives")` 拿真的 `Button` / `Modal` /
+`IconTrashOutlineRegular`，用 `require("react-dom/client").createRoot` 渲染到卡片尾部槽里：
+
+| | 3.7.0 | 3.8.0 |
+|---|---|---|
+| 列表里的按钮 | 自绘的 26px 垃圾桶图标，淡显 | 详情页那颗 `Button variant="outline" size="sm"` + 13px 垃圾桶 + 「卸载」；连 danger 覆盖的三行 CSS 都逐字照搬，hover / 焦点环 / 禁用态 / 深色主题全是原生的 |
+| 确认 | 自家的「再点一次确认卸载」红飘条 | 详情页那个 `Modal`：「卸载「name」？」+「卸载后它提供的功能会消失。」+ 底部 `[取消][卸载]`，主按钮带 danger 覆盖 |
+| 卸载进行中 | —— | 按钮置灰（`disabled`），与详情页的 busy 行为一致 |
+| Esc / 点遮罩 | 自己写的 | `Modal` 自己处理 |
+
+**一个必须承认的代价。** 这让本组件从"DOM 契约"（`data-plugin-package`、`[class*=cardEnd]` 这类
+有意留出来的钩子）升级成"组件契约"（`Button` / `Modal` 的 props 是 DSH 的内部 API）。
+好处是外观行为永远不走样、DSH 改样式自动跟随；风险是将来某个版本可能换参数名。
+防御：`require` 拿不到模块、或导出缺了 `Button` / `Modal` / `createRoot` 时，**一个按钮都不渲染**，
+弹一次说明并把原因写进 `dsh:plugin-uninstall:diag`——绝不留下一个点了没用的按钮。
+
+**顺带删掉的：** 自绘的垃圾桶 SVG、`data-armed` 状态机、红飘条与它的 CSS、4 秒超时 / 点外面 / Esc
+那一整套手写逻辑，以及自绘按钮的所有 hover/焦点样式。
+
+**3.8.1 修的是这里翻的一次车。** 3.8.0 用 `typeof primitives.Button !== "function"` 判断"组件拿到了没有"，
+可 `Button` 是 `React.forwardRef(...)` 包出来的 —— `typeof` 是 `"object"` 而不是 `"function"`。
+于是好好的组件被判成"不可用"，插件页上只剩一条红字说明（正是上面说的那道防线触发了）。
+现在改成**只判空、不判函数**，并把失败原因写进 `dsh:plugin-uninstall:diag` 的 `loadError` 字段
+（3.8.0 那条会被后续事件覆盖，事后查不到）。harness 里的 `Button` 替身也改成了 `forwardRef` 的形状，
+这个坑以后跑一遍就能测出来。
+
+## 3.7.0 改动：在「已安装」列表里直接卸载（交互已被 3.8.0 取代）
+
+卸载一个插件原本要点三次：点卡片进详情页 → 点「卸载」→ 在确认框里再点「卸载」。
+3.7.0 先把第一步砍掉：「已安装」每张卡片的**开关左侧**多一枚卸载按钮，点两次就能卸掉。
+（那枚按钮当时是自己画的，3.8.0 换成了 DSH 原生的那颗，见上一节；位置与其余行为不变。）
+
+**为什么放在开关左侧**（这是本版唯一需要定夺的细节）：
+
+| 位置 | 问题 |
+|---|---|
+| 开关右侧 | DSH 自己的详情页就是「左：卸载 / 右：开关」（`detailActions` 的子节点顺序是 `[自定义 slot, 卸载按钮, 开关]`），列表里放右边就成了同一产品两套顺序；而且开关是一列贴右对齐的状态，塞东西到它右边会破坏「竖着扫一眼就知道谁开着」的扫描线；屏幕最右一列本就最容易命中，不该留给不可逆动作 |
+| **开关左侧（已采用）** | 动作在左、状态收尾，与详情页一致；开关继续贴右对齐；刚好填进卡片尾部槽 `.cardEnd`（本来就是 `inline-flex; gap:8px; z-index:1`，插在首位天然有间距，还盖住标题按钮那个 `inset:0` 的点击热区，不会点着点着跳进详情页） |
+
+**当时仍然是两次点击**（3.8.0 已改成弹 DSH 原生确认框）。卸载有代价，所以第一次点击只是让按钮变红、
+左侧浮出「再点一次确认卸载」，4 秒内（或点到别处、按 Esc 之前）再点一次才真的调宿主卸载。
+
+**只对真装得上的包出现：**
+- 宿主 `listBundles()` 里 `installed === true` 的包才给按钮；官方可选包里那些没安装的不会长出按钮；
+- `removable === false` 的（比如插件管理器自身、宿主保护的行）渲染成禁用态，鼠标悬停给出原因
+  「插件管理所需，不能卸载」，点了也不会有任何请求丢出去；
+- 卡片被 React 重渲染冲掉时，`MutationObserver` 会在下一帧把按钮补回原位。
+
+**卸载之后列表怎么更新。** 插件不自己摘 DOM（那是 React 的树，硬摘下次渲染会炸），而是只调
+`remote.pluginManager.removeBundle(name)`，卡片消失交给宿主自己的 `plugin-manager/changed` 广播去重读。
+万一广播没到、900ms 后卡片还在，才补点一下页面自己的刷新按钮。
+需要重启才生效时（宿主返回 `restart-required`）提示条会直说「重启 DSH 后彻底移除」，不会假装已经干净。
+
+## 3.6.0 改动
+
+**出站拖拽不再被当成本窗口的入站文件。**
+`startDrag` 发起的是真正的 OS 拖拽：鼠标划回 DSH 窗口时窗口就是合法落点，
+Chromium 照样把带 `Files` 的 `dragenter/dragover` 送进页面，输入区的
+「文件或图片拖动到此处即可添加」就会闪一下——方向完全是反的。
+
+现在 `file-drag` 在发起拖拽时置一个"出站中"标志，并在 `window` 的**捕获阶段**把
+`dragenter / dragover / dragleave / drop` 全部掐掉，页面看不到这次拖拽。
+标志在 `dragend`（松手或 Esc）、窗口失焦、30 秒兜底计时器三处清除，
+任何一个卡住都不会让 DSH 以后收不到拖入；而「从外面往里拖」时标志为假，行为完全不变。
+
+**拖拽图标来自卡片本身。** 卡片的文件类型图标是 SVG，插件在卡片出现时就把它栅格化成
+32×32 的 PNG data URL 缓存起来（`dragstart` 时只能同步取），跟着路径一起交给桥。
+补丁里的 `startDrag` 现在收第二个参数，没给就退回一张透明占位图。
+
+**补丁需要再跑一次**（DSH 完全退出时）：新版把补丁从 `p1/p2` 升到 `p1i/p2i`（带图标参数）。
+`apply` 会识别出旧版补丁并**就地升级**（复用当年补的空格，字节数仍然完全不变），
+`status` 会显示「已打旧版补丁（再跑一次 apply 可升到带图标版）」。
+不升级也能用——旧的桥会忽略图标参数，只是拖拽时显示系统默认光标。
+
+## 3.5.0 改动：把交付文件拖出 DSH
+
+对话里 AI 呈上的文件，现在可以直接从卡片上拖出去：
+
+- 拖到**资源管理器 / 桌面** → 同名静默落盘，不弹保存框、不让改文件名，就是一次原生的文件复制；
+- 拖到 **Firefox / 编辑器 / 播放器** → 由那个程序打开（HTML 就是浏览器打开）。
+- 落点行为完全交给 Windows 决定，DSH 只负责"发起这次拖拽"。
+
+**为什么需要给桌面壳打补丁。**
+网页（渲染进程）不可能发起带真实文件的 OS 拖拽，浏览器安全模型不允许；Electron 里唯一入口是主进程的
+`webContents.startDrag({ file, icon })`，而 DSH 的 preload 只暴露了 `dsh-desktop:*` 那组通道，没有拖拽通道。
+所以补丁做两件事（都在 `app.asar` 里，各带 `try/catch`，失败不影响启动）：
+
+| 文件 | 补上的东西 |
+|---|---|
+| `lib/main.js` | `ipcMain.on("dsh-ext:start-drag")` → `event.sender.startDrag({ file, icon })` |
+| `lib/preload-app.cjs` | `window.__DSH_DRAG_OUT__.file(path)` → 往上面那条 IPC 发路径 |
+
+**怎么打**（DSH 必须完全退出）：
+
+```
+双击 tools\patch-drag-out.bat
+或命令行：`node tools\patch-desktop.mjs apply`
+```
+
+它会先把 `app.asar` 备份成 `app.asar.bak-drag-out`（只备份一次，永远保留最早的原件）。
+补丁是**等长原地改写**：在 `main.js` / `preload-app.cjs` 里各找一段顶层注释当占位，
+用等长的代码 + 空格顶掉它——归档头部、offset、文件大小一个字节都不动，只改那两小段字节。
+写盘前会把改好的两份代码落成临时文件跑 `node --check`，语法不过就不写。
+
+> 3.5.0 第一版把整个归档重排 offset 重建，结果 DSH 启动报 `Unexpected end of JSON input`：
+> asar 的头部长度与 offset 都要求 4 字节对齐，重建后头部长了 1 个字节，读端算出的数据起点
+> 跟着错位，所有文件内容都偏了。所以现在完全不动归档结构。想撤销就双击
+> `tools\restore-drag-out.bat`。
+
+**这个补丁会被 DSH 升级覆盖**：升级后 `node tools\patch-desktop.mjs status` 会显示"未打补丁"，
+重跑一次 apply 即可。补丁不在时，拖动不会静默失败，而是弹一条说明，告诉你该跑哪条命令。
+
+**插件侧**（`file-drag` 组件）只做三件事：
+
+1. 认出交付卡片（`[data-presented-file]` / `[data-review-file]`），标成可拖；
+2. 从卡片上取绝对路径——DSH 把 `resolveWorkspacePath(cwd, file.path)` 写在预览按钮的 `title` 里，
+   这是 DOM 里最稳的一处来源，不依赖 React 内部结构；
+3. `dragstart` 时把路径交给桥，并挡掉浏览器自带的拖拽。
+
+没有桥、或卡片上没有绝对路径时，一律**放行原始行为**并说明原因，不会出现"拖了没反应还吞掉了点击"。
+
+## 3.4.1 改动（一次真实的翻车与两个根因）
+
+3.4.0 装上了、也启用了，但对话框里的提示语一个字没变。查下来是两个独立的问题叠加：
+
+**根因一：升级到新版本时，五个组件根本没更新。**
+组合包的依赖是 `file:` 指向组件的**目录**，而 pnpm 把这种目录依赖按**路径**锁进
+`pnpm-lock.yaml`（`resolution: {directory: …, type: directory}`，没有 integrity）。
+规格字符串不变，pnpm 就认为无需重解析：根包换成了 3.4.0，profile 里的
+`dsh-ui-theme-azure-plugin-drop` 还是 3.3.0 —— 页面加载的自然是 3.3.0 的代码，
+3.4.0 才加的提示语改写从来没被加载过。
+（3.3.0 那次之所以生效，是因为先做了卸载：`pnpm remove` 把整棵依赖树剪掉再装，才重新解析。）
+
+**根因二：拿不到宿主的插件管理 Remote，自动升级一直是空转。**
+cordis **只放行 inject 里声明过的服务**：没声明时 `ctx.remote` 访问会抛错、
+`ctx.get("remote")` 也取不到。组件当时只导出了 `apply`，于是
+`pluginManager()` 永远返回 null —— 诊断里一直是 `"remote": false`、
+事件 `upgrade-no-remote`，点「安装」只会退回原流程。shipped 的 `ui-plugin-manager`
+导出的是 `exports.inject = ["slots","locale","remote","remote.pluginManager",…]`，
+`ui-commands` 用 `["remote","remote.commands"]`，都是这个机制。
+
+修法：
+
+- 模块末尾补 `exports.inject = ["remote", "remote.pluginManager"]`
+  （两个键必须都写：前者是通道，后者是命名空间）；
+- 组件依赖改成**打好的 tarball**：`file:…/dists/dsh-ui-theme-azure-plugin-drop-3.4.1.tgz`。
+  文件名带版本，规格字符串每次发版都变，pnpm 必然重新解析；tarball 又按内容做 integrity，
+  装上的副本不会再是旧的；
+- 新增 `tools/release.mjs`：`node tools/release.mjs 3.4.2` 一条命令完成「五个组件对齐版本
+  → 打进 dists/ → 组合包依赖指向新 tarball → 打组合包 tgz」，避免两处版本漂移。
+
+诊断怎么自证：`localStorage["dsh:plugin-drop:diag"]` 里的 `version` 字段是**页面里正在跑**
+的组件版本，`remote` 是 Remote 是否可用。3.4.0 那份是 `version:"3.3.0", remote:false`；
+修好之后应为 `version:"3.4.1", remote:true`，并出现 `event:"upgrade-remote-ready"`。
+
+## 3.4.0 改动
+
+**改写安装对话框里过时的升级说明**。DSH 那段安全提示的原文是：
+
+> 插件安装后，暂不支持自动更新。若需升级，请先卸载再安装新版，后续版本会持续改善升级体验。
+
+装上本组件（3.3.0 起）之后这句话已经不成立：本地 tgz 拖进来点一次「安装」就会先卸载再装，
+不必手动卸载、也不必重启。留着原文会让人白跑一遍卸载流程，所以只改**这一句**：
+
+> 升级本地 .tgz：把新版拖进这里点「安装」，会自动卸载旧版再装，不需要重启；
+> 用包名或 GitHub 地址安装时，仍需先卸载旧版。
+
+实现与边界：
+
+- 只改 `.installSafetyText` 里的**第二句**，第一句「请确认插件来源可信……」原文照旧；
+- 用「只盯对话框」的独立 MutationObserver 跟随 React 重渲染（正文流式输出不经过它，没有额外开销）；
+- 只在中英文两种**已知原文**上动手，文案变了就不猜、保持原样；
+- 关掉 `plugin-drop` 这一行，或卸载本包，提示语立刻还原成 DSH 原文——这句话的正确性依赖本组件在运行。
+
+## 3.3.0 改动
+
+**安装同名插件时自动先卸载**。以前升级必须「插件页卸载 → 添加插件 → 粘贴路径」，
+漏一步就装不上；现在把新版 tgz 拖进对话框、点一次「安装」就行。
+
+为什么以前必须手动卸载：
+
+- 宿主 `installBundle` 装完后会判断「这个包名在装之前是否已存在」，已存在就返回
+  `restart-required`（只能重启生效），而不是热重载；
+- 同样的 tgz 再装一次时，`dependencies` 里的 spec 没变化，宿主认不出「装进来的是哪个包」，
+  直接报 `ambiguous-install`。
+
+卸载 + 重装能把这两条都绕开：卸载后包名不在清单里，安装走的是「新装」分支，会热重载。
+
+实现方式（只改「谁先动手」，安装仍由 DSH 自己的流程执行）：
+
+1. 捕获「安装」按钮的点击（capture 阶段，Enter 提交同样处理），只处理本地 `.tgz` 路径；
+2. `npm pack` 产出的文件名固定是 `<包名>-<版本>.tgz`，从文件名反推包名；
+3. 调宿主 Remote `pluginManager.listBundles()` 看这个包是否已装（多一道事实校验，
+   对不上就当普通安装，什么都不做）；
+4. 已装且 `removable` → `removeBundle(name)`，提示条显示「检测到已安装 3.2.2，正在卸载旧版…」；
+5. 卸载成功后**把这次点击补发一次**，后面完全交给 DSH 原流程（inspect、pnpm、进度、构建批准、
+   失败提示都不重复实现）；
+6. 对话框这时已经不在（极端情况）→ 直接用 `installBundle(spec, { enabled: true })` 装完。
+
+三道保险：
+
+- 只认「文件名能反推、且宿主确认同名已装、且 `removable` 为真」三者同时成立，否则原样放行；
+- 卸载失败立即停下，不补发点击（提示条给出错误码），不会出现「旧版没了新版也没装上」；
+- 拿不到 Remote（浏览器版、或 Remote 被裁剪）→ 整个功能静默退化为普通安装。
+
+已知边界：
+
+- 作用域包（`@scope/name-1.0.0.tgz`）反推不出正确包名，退回普通安装流程（DSH 会按原样处理）；
+- 只对**本地 tgz 路径**生效；包名 / GitHub 地址的安装无法预知包名，维持原流程；
+- 装到一半需要批准构建脚本时，和普通安装一样会停下等你在插件页点「允许这些脚本并重试」。
+
+## 3.2.2 改动
+
+- **提示改成输入框内的徽章**：3.2.1 那行「也可以把插件的 .tgz 包拖到这里」独占一行，
+  形式上与下方的「插件安装引导和示例」是两行同级小灰字，而后者可点、前者不可点，
+  层级被抹平；语义上它以「也可以…」承接上方说明句，位置却像下一行的注释。
+  现在改成输入框右侧的 `可拖入 .tgz`（11px、三级色、不拦鼠标）：
+  能力归属到输入框本身，下方只剩引导行，不再并排两行。
+- **有内容就让位**：输入框一有内容，徽章淡出、右侧 100px 留白收回 14px；清空后自动回来。
+- **失败原因就地显示**：文件类型不对 → 徽章临时变「只支持 .tgz」并转为错误色；
+  拿不到路径 → 「拖入不可用」（长解释仍写在诊断里）。2.4 秒后自动还原。
+- 徽章高度按输入框实测值设置，不写死 40px；`file:` 依赖与行名不变，可直接覆盖安装。
+
+## 3.2.1 改动
+
+- **不再静默失败**：3.2.0 的 `apply` 在拿不到路径桥时直接 return，页面既没有提示也没有反应。
+  现在照样安装；拖动时如果拿不到路径，会在输入框下方显示「拿不到文件路径：当前不是桌面版，
+  或路径桥未注入」。
+- **对话框识别加兜底**：优先 `[data-install-phase="idle"]`，找不到就退回 `[class*="installDialog"]`
+  卡片，避免阶段名变化后整个功能失效。
+- **提示节点被 React 删掉后自动补回**（观察器同时处理删除记录）。
+- **写入诊断**：运行状态写进 `localStorage` 的 `dsh:plugin-drop:diag`（桥是否存在、协议、
+  platform、是否有输入框、所在阶段、最近一次 drop 的结果），出问题可直接从
+  `Local Storage/leveldb` 里读，不必开 DevTools。
+
+## 3.2.0 改动
+
+- **拖入插件包**：桌面壳的 preload 暴露了 `window.__DSH_HOST_PATHS__.pathFor(file)`，
+  能把拖进窗口的文件还原成真实绝对路径。安装对话框处于编辑态时，把 `.tgz` / `.tar.gz`
+  拖到窗口任意位置松手，路径自动填入输入框；拖动经过时显示「松开即可填入安装路径」，
+  输入框下方常驻一行「也可以把插件的 .tgz 包拖到这里」。
+  **不自动安装**：安装是代码执行，保留用户点击「安装」这一步。
+  只接管安装弹窗（以 `[data-install-phase="idle"]` 存在为唯一条件），无弹窗时不影响任何拖放。
+
+## 3.1.2 改动
+
+- **关闭按钮避让 Windows 标题栏**：原图浏览层的关闭按钮是 `position: fixed; top: 20px;
+  right: 20px` 的 36×36 圆钮，而 Windows 桌面壳用 `titleBarOverlay` 把「最小化 / 最大化 /
+  关闭」画在视口顶部 40px 的条带里（preload 在 `<html data-windows-titlebar>` 上发布
+  `--dsh-windows-titlebar-height: 40px`）。原生按钮永远在网页之上，改 `z-index` 没用，
+  只能让位：把关闭按钮下移到 `calc(标题栏高度 + 12px)`。
+  只在「Windows + 非全屏」生效——macOS 的交通灯在左侧，网页端没有标题栏，都不需要移动。
+
+## 3.1.1 改动
+
+- **表面改不透明**：DSH 自带的菜单填充色是 `#f8f9fa94`（约 58% 不透明）+ 40px 模糊，
+  那是浮在应用背景上的设计。浮在照片上时，底下越暗菜单越灰，文字对比度掉得很快。
+  现在先铺主题的页面底色 `--dsw-alias-bg-base`，再叠菜单填充色——明暗两套主题下都保留
+  原来的色相，但不再透出底下的图片。
+- **跨实例互斥（防御性）**：同一份代码理论上可能被重复挂载（重复 Loader 行，或装完没重启
+  时的 HMR 残留）。用 `window.__DSH_AZURE_IMAGE_MENU__` 做接管，同屏永远只有一个菜单；
+  同一模块被 `apply` 两次也只装一套监听。日常使用碰不到，纯属兜底。
+
+> 目录名仍是 `dsh-ui-theme-azure-3.1.0`：包里的 `file:` 依赖用绝对路径指向它下面的 `dists/`，
+> 改名会让已安装的包找不到组件 tarball；版本号与目录名不一致是刻意的。
+

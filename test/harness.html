@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>image-menu harness</title>
+<style>
+  body { margin: 0; padding: 24px; font: 14px/20px system-ui, sans-serif; }
+  #stage { display: flex; gap: 16px; align-items: flex-start; }
+  img { display: block; }
+  /* 模拟 DSH 的 ImageLightbox.module.css：关闭按钮 fixed 在右上角 */
+  ._close_harness { position: fixed; top: 20px; right: 20px; width: 36px; height: 36px; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <img id="png" alt="png" width="120" height="80">
+  <img id="jpg" alt="jpg" width="90" height="60">
+  <img id="tiny" alt="tiny">
+  <div id="plain">不是图片</div>
+  <div id="editor" contenteditable="true"><img id="editable" alt="editable"></div>
+  <div role="dialog" aria-modal="true"><button id="lbclose" class="_close_harness">×</button></div>
+  <div role="dialog" aria-modal="true"><div><button id="lbnested" class="_close_harness">×</button></div></div>
+</div>
+<pre id="result">running…</pre>
+<script>
+  // 模拟桌面壳：只有 preload 会写 data-platform，浏览器里没有这个属性
+  document.documentElement.dataset.platform = "win32";
+
+  window.__ModuleLoader__ = {
+    rows: [],
+    load(row) { this.rows.push(row); }
+  };
+
+  window.__test = { writes: [] };
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: {
+      write(items) { window.__test.writes.push({ kind: "image", items }); return Promise.resolve(); },
+      writeText(text) { window.__test.writes.push({ kind: "text", text }); return Promise.resolve(); }
+    }
+  });
+</script>
+<script src="/client.js"></script>
+<script>
+(async function () {
+  const steps = [];
+  const assert = (name, ok, extra) => steps.push({ name, ok: !!ok, extra: extra === undefined ? "" : String(extra) });
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const menuEl = () => document.getElementById("dsh-azure-image-menu");
+  const infoEl = () => menuEl() && menuEl().querySelector(".dsh-azure-imgmenu__info");
+  const item = (action) => menuEl() && menuEl().querySelector('[data-action="' + action + '"]');
+
+  function rightClick(el, x, y) {
+    const event = new MouseEvent("contextmenu", {
+      bubbles: true, cancelable: true, button: 2, buttons: 2, clientX: x, clientY: y
+    });
+    el.dispatchEvent(event);
+    return event;
+  }
+
+  function load(img, src) {
+    return new Promise((resolve, reject) => {
+      img.onload = () => resolve();
+      img.onerror = () => reject(new Error("图片加载失败：" + src));
+      img.src = src;
+    });
+  }
+
+  function key(name, opt) {
+    window.dispatchEvent(new KeyboardEvent("keydown", Object.assign({ key: name, bubbles: true, cancelable: true }, opt || {})));
+  }
+
+  try {
+    assert("模块已注册", window.__ModuleLoader__.rows.length === 1 && window.__ModuleLoader__.rows[0].id === "dsh-ui-theme-azure-image-menu",
+      window.__ModuleLoader__.rows.map((r) => r.id).join(","));
+
+    const row = window.__ModuleLoader__.rows[0];
+    const mod = row.factory(function () { throw new Error("不应 require 任何模块"); });
+    assert("导出 apply", typeof mod.apply === "function");
+
+    const cleanups = [];
+    const ctx = { effect(fn) { cleanups.push(fn()); } };
+    mod.apply(ctx);
+    assert("样式已注入", !!document.getElementById("dsh-azure-image-menu-style"));
+
+    const png = document.getElementById("png");
+    const jpg = document.getElementById("jpg");
+    const tiny = document.getElementById("tiny");
+    const editable = document.getElementById("editable");
+    await load(png, "/api/file?path=" + encodeURIComponent("C:\\workspace\\测试 图.png"));
+    await load(jpg, "/api/file?path=" + encodeURIComponent("C:\\workspace\\photo.jpg"));
+    await load(editable, "/api/file?path=" + encodeURIComponent("C:\\workspace\\粘贴预览.png"));
+    await load(tiny, "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAIAQMAAAD+wSzIAAAABlBMVEX///+/v7+jQ3Y5AAAADklEQVQI12P4AIX8EAgALgAD/aNpbtEAAAAASUVORK5CYII=");
+    assert("测试图已加载", png.naturalWidth === 120 && jpg.naturalWidth === 90 && tiny.naturalWidth === 8,
+      png.naturalWidth + "/" + jpg.naturalWidth + "/" + tiny.naturalWidth);
+
+    // 1. 打开菜单
+    let event = rightClick(png, 120, 140);
+    assert("右键打开菜单", menuEl() !== null);
+    assert("打开时阻止原生菜单", event.defaultPrevented === true);
+    assert("信息行含尺寸", /120\s*×\s*80/.test(infoEl().textContent), infoEl().textContent);
+    assert("信息行含格式", /PNG/.test(infoEl().textContent), infoEl().textContent);
+    assert("复制项文案", item("copy").textContent === "复制图片", item("copy").textContent);
+    assert("路径项文案", item("link").textContent === "复制文件路径", item("link").textContent);
+    assert("菜单定位到鼠标处", menuEl().style.left === "120px" && menuEl().style.top === "140px",
+      menuEl().style.left + "," + menuEl().style.top);
+
+    // 2. 预览字节到位后信息行补上体积
+    await sleep(300);
+    assert("信息行含体积", /[0-9]\s*(B|KB|MB)\s*$/.test(infoEl().textContent.trim()), infoEl().textContent);
+
+    // 3. 复制图片
+    item("copy").click();
+    await sleep(350);
+    const first = window.__test.writes[0];
+    assert("写了剪贴板（图片）", first && first.kind === "image");
+    const blob = first && first.items && first.items[0] ? await first.items[0].getType("image/png") : null;
+    assert("写的是 PNG", blob !== null && blob.type === "image/png" && blob.size > 0, blob === null ? "null" : blob.type + " " + blob.size);
+    assert("按钮反馈", item("copy") === null || item("copy").textContent === "已复制图片" || item("copy").disabled === true, "");
+    await sleep(450);
+    assert("复制后自动收起", menuEl() === null);
+
+    // 4. 复制文件路径
+    rightClick(png, 100, 100);
+    await sleep(80);
+    item("link").click();
+    await sleep(250);
+    const second = window.__test.writes[1];
+    assert("复制的是本地路径", second && second.kind === "text" && second.text === "C:\\workspace\\测试 图.png", second && second.text);
+    await sleep(500);
+
+    // 5. JPEG 需转成 PNG 再写
+    rightClick(jpg, 100, 100);
+    await sleep(300);
+    assert("JPEG 信息行", /90\s*×\s*60/.test(infoEl().textContent) && /JPEG/.test(infoEl().textContent), infoEl().textContent);
+    item("copy").click();
+    await sleep(600);
+    const third = window.__test.writes[2];
+    assert("JPEG 也写入了剪贴板", third && third.kind === "image");
+    const jpegPng = third && third.items && third.items[0] ? await third.items[0].getType("image/png") : null;
+    assert("JPEG 转成 PNG", jpegPng !== null && jpegPng.type === "image/png" && jpegPng.size > 0, jpegPng === null ? "null" : jpegPng.type + " " + jpegPng.size);
+    await sleep(300);
+
+    // 6. Esc 只关菜单、不关图片（模拟原图层的 Escape 监听注册得更晚）
+    rightClick(png, 100, 100);
+    await sleep(60);
+    let lightboxEscapes = 0;
+    const lightboxEscape = (e) => { if (e.key === "Escape") lightboxEscapes += 1; };
+    window.addEventListener("keydown", lightboxEscape, true);
+    key("Escape");
+    assert("Esc 关闭菜单", menuEl() === null);
+    assert("Esc 没有传给原图层", lightboxEscapes === 0, lightboxEscapes);
+    window.removeEventListener("keydown", lightboxEscape, true);
+
+    // 7. Tab 在菜单内循环，也不传给原图层
+    rightClick(png, 100, 100);
+    await sleep(60);
+    const enabled = Array.from(menuEl().querySelectorAll(".dsh-azure-imgmenu__item:not(:disabled)"));
+    assert("两个可用项", enabled.length === 2, enabled.length);
+    assert("默认聚焦第一项", document.activeElement === enabled[0], document.activeElement && document.activeElement.dataset.action);
+    let lightboxTabs = 0;
+    const lightboxTab = (e) => { if (e.key === "Tab") lightboxTabs += 1; };
+    window.addEventListener("keydown", lightboxTab, true);
+    key("Tab");
+    assert("Tab 移到下一项", document.activeElement === enabled[1], document.activeElement && document.activeElement.dataset.action);
+    assert("Tab 没有传给原图层", lightboxTabs === 0, lightboxTabs);
+    window.removeEventListener("keydown", lightboxTab, true);
+    key("Escape");
+
+    // 8. 贴边修正
+    rightClick(png, window.innerWidth - 3, window.innerHeight - 3);
+    await sleep(60);
+    const rect = menuEl().getBoundingClientRect();
+    assert("菜单不超出视口",
+      rect.left >= 0 && rect.top >= 0 && rect.right <= window.innerWidth && rect.bottom <= window.innerHeight,
+      [rect.left, rect.top, rect.right, rect.bottom].join(","));
+    key("Escape");
+
+    // 9. Web 端不接管（data-platform 不存在）
+    delete document.documentElement.dataset.platform;
+    event = rightClick(png, 100, 100);
+    assert("Web 端不弹菜单", menuEl() === null);
+    assert("Web 端不阻止原生菜单", event.defaultPrevented === false);
+    document.documentElement.dataset.platform = "win32";
+
+    // 10. 图标尺寸的图不接管
+    event = rightClick(tiny, 100, 100);
+    assert("8×8 不弹菜单", menuEl() === null);
+    assert("8×8 不阻止原生菜单", event.defaultPrevented === false);
+
+    // 11. 非图片不接管
+    event = rightClick(document.getElementById("plain"), 100, 100);
+    assert("非图片不弹菜单", menuEl() === null);
+    assert("非图片不阻止原生菜单", event.defaultPrevented === false);
+
+    // 12. 可编辑区（输入框里的粘贴预览）里的图片要让位给编辑菜单
+    event = rightClick(editable, 100, 100);
+    assert("输入区图片不弹菜单", menuEl() === null);
+    assert("输入区图片不阻止原生菜单", event.defaultPrevented === false);
+
+    // 12.5 图片浏览层的关闭按钮避让 Windows 标题栏（纯 CSS 契约）
+    const lbClose = document.getElementById("lbclose");
+    const lbNested = document.getElementById("lbnested");
+    document.documentElement.dataset.windowsTitlebar = "";
+    document.documentElement.style.setProperty("--dsh-windows-titlebar-height", "40px");
+    assert("标题栏存在时关闭按钮下移到 52px", getComputedStyle(lbClose).top === "52px", getComputedStyle(lbClose).top);
+    assert("只作用于直系关闭按钮", getComputedStyle(lbNested).top === "20px", getComputedStyle(lbNested).top);
+    document.documentElement.dataset.fullscreen = "";
+    assert("全屏时不下移", getComputedStyle(lbClose).top === "20px", getComputedStyle(lbClose).top);
+    delete document.documentElement.dataset.fullscreen;
+    delete document.documentElement.dataset.windowsTitlebar;
+    assert("无标题栏标记时不下移", getComputedStyle(lbClose).top === "20px", getComputedStyle(lbClose).top);
+
+    // 13. 卸载后彻底消失
+    cleanups[0]();
+    assert("样式已移除", !document.getElementById("dsh-azure-image-menu-style"));
+    event = rightClick(png, 100, 100);
+    assert("卸载后不再弹菜单", menuEl() === null);
+    assert("卸载后不再阻止原生菜单", event.defaultPrevented === false);
+
+    // 14. 重复挂载（两个实例）也只出现一个菜单
+    const freshCleanups = [];
+    const modA = row.factory(function () { throw new Error("no require"); });
+    const modB = row.factory(function () { throw new Error("no require"); });
+    modA.apply({ effect(fn) { freshCleanups.push(fn()); } });
+    modB.apply({ effect(fn) { freshCleanups.push(fn()); } });
+    rightClick(png, 100, 100);
+    const menuCount = document.querySelectorAll("#dsh-azure-image-menu").length;
+    assert("两个实例只产生一个菜单", menuCount === 1, menuCount);
+    key("Escape");
+    assert("互斥菜单也能正常关闭", document.querySelectorAll("#dsh-azure-image-menu").length === 0);
+    freshCleanups.forEach((fn) => fn());
+  } catch (error) {
+    steps.push({ name: "测试脚本异常", ok: false, extra: String(error && error.stack || error) });
+  }
+
+  const failed = steps.filter((s) => !s.ok);
+  const summary = { ok: failed.length === 0, total: steps.length, failed: failed.length, steps };
+  document.getElementById("result").textContent = JSON.stringify(summary, null, 2);
+  await fetch("/report", { method: "POST", body: JSON.stringify(summary) });
+})();
+</script>
+</body>
+</html>

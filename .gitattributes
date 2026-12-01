@@ -1,0 +1,17 @@
+# 统一换行：源文件用 LF，Windows 批处理保持 CRLF
+* text=auto eol=lf
+
+*.bat text eol=crlf
+
+# 二进制：不要让 git 试图合并或转换
+*.tgz binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.fossil binary
+
+# 截图在 diff 里按图片处理
+docs/screenshots/*.png -diff
+
+# 打包产物不参与语言统计
+dists/*.tgz linguist-vendored

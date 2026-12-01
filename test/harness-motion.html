@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>motion harness</title>
+<style>
+  /* 这份是 DSH shell 里 StateDot 的真实运行时 CSS（含作用域哈希），
+     用来重现「系统关了动画效果时圆圈被冻住」的现场。 */
+  ._spinner_1i3xo_37 { flex: none; color: var(--dsw-alias-label-tertiary, #888); }
+  ._spinnerMotion_1i3xo_42 { transform-origin: center; animation: _dsh-state-dot-spin_1i3xo_1 1.5s linear infinite; }
+  ._spinnerTrack_1i3xo_47, ._spinnerArc_1i3xo_48 { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+  ._spinnerTrack_1i3xo_47 { opacity: .25; }
+  ._spinnerArc_1i3xo_48 { stroke-dasharray: 12 150; animation: _dsh-state-dot-dash_1i3xo_1 1.5s ease-in-out infinite; }
+  @keyframes _dsh-state-dot-spin_1i3xo_1 { to { transform: rotate(360deg); } }
+  @keyframes _dsh-state-dot-dash_1i3xo_1 {
+    0% { stroke-dasharray: 12 150; stroke-dashoffset: 0; }
+    50% { stroke-dasharray: 24 150; stroke-dashoffset: -6; }
+    to { stroke-dasharray: 12 150; stroke-dashoffset: 0; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    ._spinnerMotion_1i3xo_42, ._spinnerArc_1i3xo_48 { animation: none; }
+    ._spinnerArc_1i3xo_48 { stroke-dasharray: 18 150; stroke-dashoffset: -3; }
+  }
+  body { margin: 0; padding: 24px; font: 14px/20px system-ui, sans-serif; }
+</style>
+</head>
+<body>
+<svg class="_spinner_1i3xo_37" data-state="ongoing" width="14" height="14" viewBox="0 0 24 24" aria-hidden="true">
+  <g class="_spinnerMotion_1i3xo_42">
+    <circle class="_spinnerTrack_1i3xo_47" cx="12" cy="12" r="9.5"></circle>
+    <circle class="_spinnerArc_1i3xo_48" cx="12" cy="12" r="9.5"></circle>
+  </g>
+</svg>
+<pre id="result">running…</pre>
+<script>
+  window.__ModuleLoader__ = { rows: [], load(row) { this.rows.push(row); } };
+</script>
+<script src="/client.js"></script>
+<script>
+(async function () {
+  const steps = [];
+  const assert = (name, ok, extra) => steps.push({ name, ok: !!ok, extra: extra === undefined ? "" : String(extra) });
+  const motion = () => document.querySelector("._spinnerMotion_1i3xo_42");
+  const arc = () => document.querySelector("._spinnerArc_1i3xo_48");
+  const style = (node, prop) => getComputedStyle(node)[prop];
+  /** 计算值里 dasharray 会带 px 和逗号，归一化后再比。 */
+  const dash = (node) => String(getComputedStyle(node).strokeDasharray).replace(/px/g, "").replace(/,\s*/g, " ").trim();
+
+  try {
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    assert("浏览器处于 prefers-reduced-motion: reduce（复现用户机器的状态）", reduced === true, String(reduced));
+    assert("装插件之前：整组旋转是停的（这就是用户看到的静止圈）",
+      style(motion(), "animationName") === "none", style(motion(), "animationName"));
+    assert("装插件之前：弧线的 dasharray 是「减少动效」那套兜底值",
+      dash(arc()) === "18 150",
+      style(arc(), "strokeDasharray"));
+    const row = window.__ModuleLoader__.rows.find((item) => item.id === "dsh-ui-theme-azure-motion");
+    assert("模块已注册", row !== undefined, row && row.id);
+    const mod = row.factory(function () { throw new Error("no require expected"); });
+    const cleanups = [];
+    mod.apply({ effect(fn) { cleanups.push(fn()); } });
+    await new Promise((r) => requestAnimationFrame(() => r()));
+
+    assert("装插件后：整组旋转动起来了", style(motion(), "animationName") === "az-state-dot-spin", style(motion(), "animationName"));
+    assert("旋转周期是 1.5s、线性、无限次",
+      style(motion(), "animationDuration") === "1.5s"
+      && style(motion(), "animationTimingFunction") === "linear"
+      && style(motion(), "animationIterationCount") === "infinite",
+      [style(motion(), "animationDuration"), style(motion(), "animationTimingFunction"), style(motion(), "animationIterationCount")].join(" / "));
+    assert("弧线的呼吸动画也回来了", style(arc(), "animationName") === "az-state-dot-dash", style(arc(), "animationName"));
+    assert("弧线不再是「减少动效」的兜底形状",
+      dash(arc()) === "12 150",
+      style(arc(), "strokeDasharray"));
+    assert("相位对齐代码能找到动画（startTime 可被设为 0）",
+      (motion().getAnimations ? motion().getAnimations({ subtree: true }).length : 0) >= 2,
+      String(motion().getAnimations ? motion().getAnimations({ subtree: true }).length : -1));
+
+    for (const fn of cleanups) fn();
+    await new Promise((r) => requestAnimationFrame(() => r()));
+    assert("关掉这一行后恢复静止（尊重系统设置）", style(motion(), "animationName") === "none", style(motion(), "animationName"));
+  } catch (error) {
+    steps.push({ name: "测试脚本异常", ok: false, extra: String((error && error.stack) || error) });
+  }
+
+  const failed = steps.filter((s) => !s.ok);
+  const summary = { ok: failed.length === 0, total: steps.length, failed: failed.length, steps };
+  document.getElementById("result").textContent = JSON.stringify(summary, null, 2);
+  await fetch("/report", { method: "POST", body: JSON.stringify(summary) });
+})();
+</script>
+</body>
+</html>

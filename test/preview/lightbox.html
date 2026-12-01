@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="zh-CN" data-windows-titlebar style="--dsh-windows-titlebar-height: 40px">
+<head>
+<meta charset="utf-8">
+<title>lightbox close visual</title>
+<style>
+  :root {
+    --dsw-menu-surface-fill: #f8f9fa94;
+    --dsw-alias-bg-base: #ffffff;
+    --dsw-alias-label-primary: #0f1115;
+    --dsw-alias-label-tertiary: #6b7280;
+    --dsw-alias-border-l1: rgba(15, 17, 21, .08);
+    --dsw-alias-border-l2: rgba(15, 17, 21, .12);
+    --dsw-alias-border-l4: rgba(15, 17, 21, .12);
+    --dsw-alias-bg-mask-1: rgba(10, 12, 16, .55);
+    --dsw-specific-input-major: #ffffff;
+    --dsw-elevation-stroke-color: var(--dsw-alias-border-l4);
+    --dsw-elevation-prominent: 0 0 0 .5px var(--dsw-elevation-stroke-color), 0 3px 8px 0 rgba(0,0,0,.04), 0 0 20px 0 rgba(0,0,0,.05);
+    --dsw-radius-lg: 12px;
+    --dsw-focus-ring-width: 2px;
+    --dsh-font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+  }
+  html, body { margin: 0; height: 100%; font-family: var(--dsh-font-family); }
+  body { background: #f5f6f7; }
+
+  /* 模拟 Windows 的 titleBarOverlay：40px 条带 + 右侧三个原生窗口按钮 */
+  .titlebar { position: fixed; top: 0; left: 0; right: 0; height: 40px; z-index: 2000; display: flex; justify-content: flex-end; }
+  .caption { width: 46px; height: 40px; display: grid; place-items: center; color: #444; font-size: 12px; }
+  .caption.close:hover { background: #e81123; color: #fff; }
+
+  /* 模拟图片浏览层（对应 DSH 的 ImageLightbox） */
+  ._backdrop_demo { position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center; padding: 40px; }
+  ._mask_demo { position: absolute; inset: 0; background: var(--dsw-alias-bg-mask-1); }
+  ._image_demo { position: relative; max-width: min(100%, 1600px); max-height: calc(100vh - 80px); object-fit: contain; border-radius: var(--dsw-radius-lg); box-shadow: var(--dsw-elevation-prominent); }
+  /* 对应 ImageLightbox.module.css 的 .close：top/right 20px、36×36 圆钮 */
+  ._close_demo { position: fixed; top: 20px; right: 20px; z-index: 1; display: grid; place-items: center; width: 36px; height: 36px; border: .5px solid var(--dsw-alias-border-l2); border-radius: 999px; background: var(--dsw-specific-input-major); color: var(--dsw-alias-label-primary); cursor: pointer; font-size: 16px; }
+</style>
+</head>
+<body>
+<div class="titlebar">
+  <div class="caption">—</div>
+  <div class="caption">□</div>
+  <div class="caption close">✕</div>
+</div>
+
+<div class="_backdrop_demo" role="dialog" aria-modal="true" aria-label="图片预览">
+  <div class="_mask_demo" aria-hidden="true"></div>
+  <img class="_image_demo" id="photo" alt="示例图片">
+  <button class="_close_demo" id="lbclose" aria-label="关闭">✕</button>
+</div>
+
+<script>
+  document.documentElement.dataset.platform = "win32";
+  window.__ModuleLoader__ = { rows: [], load(row) { this.rows.push(row); } };
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: { write() { return Promise.resolve(); }, writeText() { return Promise.resolve(); } }
+  });
+</script>
+<script src="/client.js"></script>
+<script>
+(async function () {
+  const mod = window.__ModuleLoader__.rows[0].factory(function () { throw new Error("no require"); });
+  mod.apply({ effect(fn) { fn(); } });
+  const img = document.getElementById("photo");
+  await new Promise((resolve, reject) => { img.onload = resolve; img.onerror = reject; img.src = "/api/file?path=" + encodeURIComponent("C:\\workspace\\示例 图.png"); });
+  document.title = "ready";
+})();
+</script>
+</body>
+</html>

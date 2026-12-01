@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>image-menu visual</title>
+<style>
+  /* 取 DSH 主题里真实的菜单填充值：浅色 #f8f9fa94、深色 #43454a73，
+     用来验证「不透明表面」在深色照片上的可读性。 */
+  :root {
+    --dsw-menu-surface-fill: #f8f9fa94;
+    --dsw-specific-menu: var(--dsw-menu-surface-fill);
+    --dsw-alias-bg-base: #ffffff;
+    --dsw-alias-border-l1: rgba(15, 17, 21, .08);
+    --dsw-alias-border-l4: rgba(15, 17, 21, .12);
+    --dsw-elevation-stroke-color: var(--dsw-alias-border-l4);
+    --dsw-elevation-prominent: 0 0 0 .5px var(--dsw-elevation-stroke-color), 0 3px 8px 0 rgba(0,0,0,.04), 0 0 20px 0 rgba(0,0,0,.05);
+    --dsw-radius-lg: 12px;
+    --dsw-radius-md: 8px;
+    --dsw-alias-label-primary: #0f1115;
+    --dsw-alias-label-tertiary: #6b7280;
+    --dsw-alias-interactive-bg-hover: rgba(15, 17, 21, .06);
+    --dsh-font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+  }
+  body[data-ds-dark-theme] {
+    --dsw-menu-surface-fill: #43454a73;
+    --dsw-specific-menu: var(--dsw-menu-surface-fill);
+    --dsw-alias-bg-base: #151517;
+    --dsw-alias-border-l1: rgba(255, 255, 255, .12);
+    --dsw-alias-border-l4: rgba(255, 255, 255, .16);
+    --dsw-alias-label-primary: #f2f3f5;
+    --dsw-alias-label-tertiary: #9aa0a6;
+    --dsw-alias-interactive-bg-hover: rgba(255, 255, 255, .08);
+  }
+  html, body { margin: 0; height: 100%; background: #151517; font-family: var(--dsh-font-family); color: var(--dsw-alias-label-primary); }
+  .backdrop { position: fixed; inset: 0; display: grid; place-items: center; background: rgba(8, 10, 14, .6); }
+  .frame { max-width: 640px; border-radius: 12px; overflow: hidden; box-shadow: 0 24px 60px rgba(0,0,0,.45); }
+  .frame img { display: block; width: 100%; }
+  .close { position: fixed; top: 20px; right: 20px; width: 36px; height: 36px; border-radius: 50%; border: .5px solid rgba(255,255,255,.3); background: rgba(255,255,255,.14); }
+</style>
+</head>
+<body>
+<div class="backdrop">
+  <div class="frame"><img id="photo" alt="示例图片"></div>
+</div>
+<button class="close" aria-label="关闭"></button>
+<script>
+  document.documentElement.dataset.platform = "win32";
+  if (location.search.includes("theme=dark")) document.body.dataset.dsDarkTheme = "";
+  window.__ModuleLoader__ = { rows: [], load(row) { this.rows.push(row); } };
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: { write() { return Promise.resolve(); }, writeText() { return Promise.resolve(); } }
+  });
+</script>
+<script src="/client.js"></script>
+<script>
+(async function () {
+  const mod = window.__ModuleLoader__.rows[0].factory(function () { throw new Error("no require"); });
+  mod.apply({ effect(fn) { fn(); } });
+  const img = document.getElementById("photo");
+  await new Promise((resolve, reject) => { img.onload = resolve; img.onerror = reject; img.src = "/api/file?path=" + encodeURIComponent("C:\\workspace\\深色 照片.png"); });
+  const rect = img.getBoundingClientRect();
+  img.dispatchEvent(new MouseEvent("contextmenu", {
+    bubbles: true, cancelable: true, button: 2, buttons: 2,
+    clientX: Math.round(rect.left + rect.width / 2), clientY: Math.round(rect.top + rect.height / 2)
+  }));
+  document.title = "ready";
+})();
+</script>
+</body>
+</html>

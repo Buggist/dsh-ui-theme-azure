@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>file-drag harness</title>
+<style>
+  body { margin: 0; padding: 24px; font: 14px/20px system-ui, sans-serif; }
+  [data-presented-file], [data-review-file] { border: 1px solid #ddd; padding: 8px; margin: 8px 0; width: 320px; }
+  button.preview { all: unset; display: block; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div data-presented-files-row>
+    <div data-presented-file id="card1">
+      <button type="button" class="preview" title="C:\work\plugins\dsh-ui-theme-azure-3.4.1.tgz"></button>
+      <svg width="16" height="16" viewBox="0 0 16 16"><rect x="1" y="1" width="14" height="14" rx="3" fill="#4176e6"/></svg>
+      <span>C:\work\plugins\dsh-ui-theme-azure-3.4.1.tgz</span>
+    </div>
+  </div>
+  <div data-changed-files>
+    <div data-review-file id="card2">
+      <button type="button" class="preview" title="C:\temp\demo\report.html"></button>
+      <span>report.html</span>
+    </div>
+  </div>
+  <div id="composer">输入区：模拟 DSH 的「文件或图片拖动到此处即可添加」</div>
+  <!-- 另一种"呈上文件"的形式：正文里的文件路径（渲染成链接） -->
+  <div id="transcript">
+    <p><a id="link-abs" href="C:/work/plugins/dsh-ui-theme-azure-3.9.0.tgz">dsh-ui-theme-azure-3.9.0.tgz</a></p>
+    <p><a id="link-api" href="/api/file?path=C%3A%5Ctemp%5Creports%5CGLM.html">GLM.html</a></p>
+    <p><a id="link-file" href="file:///D:/out/fresh-report.html">fresh-report.html</a></p>
+    <p><a id="link-web" href="https://example.com/x">example</a></p>
+    <p><a id="link-res" href="dsh-resource://file/session/abc/reports/rel.html">rel.html</a></p>
+    <p><a id="link-nodrag" href="C:/tmp/nodrag.html" draggable="false">nodrag.html</a></p>
+    <p><button type="button" id="chip-btn" title="C:\temp\chips\report.html">report.html</button></p>
+    <p><span id="chip-span">weird.tgz</span></p>
+  </div>
+</div>
+<pre id="result">running…</pre>
+<script>
+  window.__ModuleLoader__ = { rows: [], load(row) { this.rows.push(row); } };
+  window.__test = { sent: [], composerEvents: 0 };
+  window.__DSH_DRAG_OUT__ = {
+    file: (path, icon) => { window.__test.sent.push({ path, icon }); }
+  };
+  // 模拟 DSH 输入区的拖入处理：注册在容器元素上（React 就是这样），非捕获
+  document.getElementById("composer").addEventListener("dragenter", () => {
+    window.__test.composerEvents += 1;
+  });
+</script>
+<script src="/client.js"></script>
+<script>
+(async function () {
+  const steps = [];
+  const assert = (name, ok, extra) => steps.push({ name, ok: !!ok, extra: extra === undefined ? "" : String(extra) });
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const toast = () => document.getElementById("dsh-file-drag-toast");
+  const composer = document.getElementById("composer");
+  const dragstart = (target) => {
+    const event = new DragEvent("dragstart", { bubbles: true, cancelable: true });
+    target.dispatchEvent(event);
+    return event;
+  };
+  const dragenter = () => {
+    const event = new DragEvent("dragenter", { bubbles: true, cancelable: true });
+    composer.dispatchEvent(event);
+    return event;
+  };
+
+  try {
+    const row = window.__ModuleLoader__.rows[0];
+    assert("模块已注册", row !== undefined && row.id === "dsh-ui-theme-azure-file-drag", row && row.id);
+    const mod = row.factory(function () { throw new Error("no require expected"); });
+    const cleanups = [];
+    mod.apply({ effect(fn) { cleanups.push(fn()); } });
+    await sleep(250); // 等图标栅格化
+
+    // 1. 卡片被标记成可拖
+    const card1 = document.getElementById("card1");
+    const card2 = document.getElementById("card2");
+    assert("呈上的文件卡片被标记", card1.hasAttribute("data-dshFileDrag") && card1.draggable === true, card1.getAttribute("data-dshFileDrag"));
+    assert("已修改文件卡片也被标记", card2.hasAttribute("data-dshFileDrag") && card2.draggable === true);
+
+    // 2. 拖起时把绝对路径交给桥，并挡掉浏览器自带拖拽
+    const first = dragstart(card1.querySelector(".preview"));
+    await sleep(20);
+    assert("交出去的是卡片的绝对路径",
+      window.__test.sent.length === 1 && window.__test.sent[0].path.endsWith("dsh-ui-theme-azure-3.4.1.tgz"),
+      JSON.stringify(window.__test.sent.map((item) => item.path)));
+    assert("挡掉了浏览器自带拖拽", first.defaultPrevented === true);
+    assert("带上了从卡片图标栅格化的拖拽图标",
+      typeof window.__test.sent[0].icon === "string" && window.__test.sent[0].icon.startsWith("data:image/png"),
+      String(window.__test.sent[0].icon).slice(0, 24));
+    assert("诊断记录了 drag-out", (window.localStorage.getItem("dsh:file-drag:diag") ?? "").includes("drag-out"));
+
+    // 3. 出站拖拽期间：页面自己的拖入处理收不到事件（覆盖层不会闪）
+    const before = window.__test.composerEvents;
+    const suppressed = dragenter();
+    await sleep(20);
+    assert("出站期间输入区收不到 dragenter", window.__test.composerEvents === before, `${before} → ${window.__test.composerEvents}`);
+    assert("出站期间事件被就地掐掉（未阻止默认行为）", suppressed.defaultPrevented === false);
+
+    // 4. dragend 之后恢复：从外面往里拖照常触发
+    window.dispatchEvent(new DragEvent("dragend", { bubbles: true }));
+    await sleep(20);
+    dragenter();
+    await sleep(20);
+    assert("dragend 之后输入区重新收到 dragenter", window.__test.composerEvents === before + 1, `${before} → ${window.__test.composerEvents}`);
+
+    // 5. 第二张卡片走同一条路（没有图标组件 → 不带图标）
+    dragstart(card2.querySelector(".preview"));
+    await sleep(20);
+    assert("第二张卡片也拖得出来", window.__test.sent.length === 2 && window.__test.sent[1].path === "C:\\temp\\demo\\report.html",
+      JSON.stringify(window.__test.sent.map((item) => item.path)));
+    assert("卡片没有 svg 时不硬塞图标", window.__test.sent[1].icon === undefined, String(window.__test.sent[1].icon));
+    window.dispatchEvent(new DragEvent("dragend", { bubbles: true }));
+
+    // 6. 桥不在（没打补丁 / 升级被覆盖）→ 提示 + 放行，不吞掉原行为
+    const saved = window.__DSH_DRAG_OUT__;
+    delete window.__DSH_DRAG_OUT__;
+    const sentBefore = window.__test.sent.length;
+    const second = dragstart(card1.querySelector(".preview"));
+    await sleep(20);
+    assert("没有桥时不接管拖拽", second.defaultPrevented === false);
+    assert("没有桥时不调用任何东西", window.__test.sent.length === sentBefore, window.__test.sent.length);
+    assert("没有桥时给出说明", toast() !== null && toast().textContent.includes("patch-desktop"), toast() && toast().textContent);
+    window.__DSH_DRAG_OUT__ = saved;
+
+    // 7. 卡片没有绝对路径 → 说明 + 放行
+    const orphan = document.createElement("div");
+    orphan.setAttribute("data-presented-file", "");
+    orphan.innerHTML = '<span>notes.md</span>';
+    document.getElementById("app").appendChild(orphan);
+    await sleep(60);
+    const sentBefore2 = window.__test.sent.length;
+    const third = dragstart(orphan);
+    await sleep(20);
+    assert("缺路径时不接管", third.defaultPrevented === false);
+    assert("缺路径时不调用桥", window.__test.sent.length === sentBefore2);
+    assert("缺路径时给出说明", toast() !== null && toast().textContent.includes("绝对路径"), toast() && toast().textContent);
+
+    // 8. React 重渲染换掉卡片后，新节点照样可拖
+    const replaced = document.createElement("div");
+    replaced.setAttribute("data-presented-file", "");
+    replaced.innerHTML = '<button class="preview" title="D:\\out\\fresh.html"></button>';
+    card1.replaceWith(replaced);
+    await sleep(80);
+    assert("换掉后的新卡片被重新标记", replaced.hasAttribute("data-dshFileDrag") && replaced.draggable === true);
+    const sentBefore3 = window.__test.sent.length;
+    dragstart(replaced.querySelector(".preview"));
+    await sleep(20);
+    assert("新卡片也能拖出", window.__test.sent.length === sentBefore3 + 1 && window.__test.sent.at(-1).path === "D:\\out\\fresh.html",
+      JSON.stringify(window.__test.sent.map((item) => item.path)));
+    window.dispatchEvent(new DragEvent("dragend", { bubbles: true }));
+
+    // 9. 正文里的文件链接（AI 呈上新文件的另一种形式）
+    const sentBeforeLink = window.__test.sent.length;
+    const absEvent = dragstart(document.getElementById("link-abs"));
+    await sleep(20);
+    assert("正文链接：绝对路径的 href 被接管", absEvent.defaultPrevented === true);
+    assert("正文链接：交出去的是 href 里的绝对路径",
+      window.__test.sent.at(-1)?.path === "C:/work/plugins/dsh-ui-theme-azure-3.9.0.tgz",
+      window.__test.sent.at(-1)?.path);
+    assert("正文链接：没有图标组件时不硬塞图标", window.__test.sent.at(-1)?.icon === undefined, String(window.__test.sent.at(-1)?.icon));
+
+    dragstart(document.getElementById("link-api"));
+    await sleep(20);
+    assert("正文链接：/api/file?path= 被解码成绝对路径",
+      window.__test.sent.at(-1)?.path === "C:\\temp\\reports\\GLM.html", window.__test.sent.at(-1)?.path);
+
+    dragstart(document.getElementById("link-file"));
+    await sleep(20);
+    assert("正文链接：file:/// 被还原成路径",
+      window.__test.sent.at(-1)?.path === "D:/out/fresh-report.html", window.__test.sent.at(-1)?.path);
+    assert("正文链接：三条都调了桥", window.__test.sent.length === sentBeforeLink + 3, window.__test.sent.length);
+    window.dispatchEvent(new DragEvent("dragend", { bubbles: true }));
+
+    const webEvent = dragstart(document.getElementById("link-web"));
+    await sleep(20);
+    assert("外部链接不接管", webEvent.defaultPrevented === false);
+    assert("外部链接不调桥", window.__test.sent.length === sentBeforeLink + 3, window.__test.sent.length);
+
+    const resEvent = dragstart(document.getElementById("link-res"));
+    await sleep(20);
+    assert("dsh-resource 相对地址落不了盘时不接管", resEvent.defaultPrevented === false);
+    assert("解析不了时把 href 记进诊断",
+      (window.localStorage.getItem("dsh:file-drag:diag") ?? "").includes("dsh-resource"), window.localStorage.getItem("dsh:file-drag:diag"));
+    window.dispatchEvent(new DragEvent("dragend", { bubbles: true }));
+
+    // 10. 被渲染成「不可拖」或「不是链接」的文件元素
+    const nodrag = document.getElementById("link-nodrag");
+    assert("draggable=false 的链接被改回可拖",
+      nodrag.hasAttribute("data-dshFileDrag") && nodrag.draggable === true, `${nodrag.draggable}`);
+    const nodragEvent = dragstart(nodrag);
+    await sleep(20);
+    assert("draggable=false 的链接也能拖出",
+      nodragEvent.defaultPrevented === true && window.__test.sent.at(-1)?.path === "C:/tmp/nodrag.html",
+      window.__test.sent.at(-1)?.path);
+
+    const chip = document.getElementById("chip-btn");
+    assert("文件名按钮（带绝对路径 title）被标记可拖",
+      chip.hasAttribute("data-dshFileDrag") && chip.draggable === true, `${chip.draggable}`);
+    dragstart(chip);
+    await sleep(20);
+    assert("文件名按钮的路径取自 title",
+      window.__test.sent.at(-1)?.path === "C:\\temp\\chips\\report.html", window.__test.sent.at(-1)?.path);
+    window.dispatchEvent(new DragEvent("dragend", { bubbles: true }));
+
+    // 11. 探针：认不出来的文件名元素也要留下长相
+    document.getElementById("chip-span").dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
+    await sleep(20);
+    const probe = JSON.parse(window.localStorage.getItem("dsh:file-drag:probe") ?? "[]");
+    assert("探针记下了没认出来的文件名元素",
+      Array.isArray(probe) && probe.some((entry) => entry.text === "weird.tgz"), JSON.stringify(probe).slice(0, 160));
+
+    // 12. 卸载后一切复原：标记、监听、出站拦截
+    cleanups[0]();
+    assert("卸载后卡片标记撤销", document.querySelector("[data-dshFileDrag]") === null);
+    assert("卸载后卡片不再可拖", replaced.draggable === false, replaced.draggable);
+    const sentBefore4 = window.__test.sent.length;
+    const gone = dragstart(replaced.querySelector(".preview"));
+    await sleep(20);
+    assert("卸载后不再接管", gone.defaultPrevented === false && window.__test.sent.length === sentBefore4);
+    const eventsBefore = window.__test.composerEvents;
+    dragenter();
+    await sleep(20);
+    assert("卸载后输入区照常收到 dragenter", window.__test.composerEvents === eventsBefore + 1, `${eventsBefore} → ${window.__test.composerEvents}`);
+  } catch (error) {
+    steps.push({ name: "测试脚本异常", ok: false, extra: String((error && error.stack) || error) });
+  }
+
+  const failed = steps.filter((s) => !s.ok);
+  const summary = { ok: failed.length === 0, total: steps.length, failed: failed.length, steps };
+  document.getElementById("result").textContent = JSON.stringify(summary, null, 2);
+  await fetch("/report", { method: "POST", body: JSON.stringify(summary) });
+})();
+</script>
+</body>
+</html>

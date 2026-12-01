@@ -1,0 +1,231 @@
+# dsh-ui-theme-azure
+
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
+[![DSH](https://img.shields.io/badge/DeepSeek%20Harness-0.2.0--rc.2-5b6ef5.svg)](https://github.com/deepseek-ai/deepseek-harness)
+[![Components](https://img.shields.io/badge/components-8%20switches-4176e6.svg)](./cordis.patch.yml)
+
+给 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 桌面版准备的 azure 蓝 UI 组合包：
+三个主题组件，加上五个桌面增强与显示修复。
+
+一个组合包，八行 Loader，**八个独立开关**——关掉任意一行不影响其余，也随时可以再打开。
+
+![主界面：浅蓝渐变的侧栏、白底会话区、淡蓝输入卡片](docs/screenshots/main-window.png)
+
+## 装了什么
+
+| 组件包 | 开关（Loader 行 id） | 分类 | 作用 |
+|---|---|---|---|
+| `dsh-ui-theme-azure-sidebar` | `ui-theme-azure-sidebar` | 主题 | 左侧栏浅蓝底色 + 竖向渐变 + Windows 顶栏条带 + 会话区卡片投影 |
+| `dsh-ui-theme-azure-composer` | `ui-theme-azure-composer` | 主题 | 输入卡片淡蓝底色 + 外阴影（另有可选的顶边发丝线开关） |
+| `dsh-ui-theme-azure-compact` | `ui-theme-azure-compact` | 主题 | 上下文用量气泡底部的「压缩上下文」按钮，等价于输入 `/compact` |
+| `dsh-ui-theme-azure-image-menu` | `ui-theme-azure-image-menu` | 桌面修复 | 图片原图浏览：右键菜单（复制图片 / 复制文件路径 / 信息）+ 关闭按钮避让 Windows 标题栏 |
+| `dsh-ui-theme-azure-plugin-drop` | `ui-theme-azure-plugin-drop` | 桌面增强 | 把 `.tgz` 拖进「添加插件」对话框；装同名插件时自动「卸载旧版 → 装新版」；顺手改写对话框里那句过时的「请先卸载再安装新版」 |
+| `dsh-ui-theme-azure-plugin-uninstall` | `ui-theme-azure-plugin-uninstall` | 桌面增强 | 在「已安装」列表里、每个插件开关的左侧给一枚卸载按钮，确认框是 DSH 自己的 `Modal` |
+| `dsh-ui-theme-azure-motion` | `ui-theme-azure-motion` | 显示修复 | 系统关掉「动画效果」时（`prefers-reduced-motion: reduce`），把「进行中」那个转圈重新挂上 |
+| `dsh-ui-theme-azure-file-drag` | `ui-theme-azure-file-drag` | 桌面增强 | 把交付文件拖出 DSH：落到文件夹即同名静默落盘，落到浏览器/播放器即用它打开（需一次性桌面壳补丁） |
+
+八个组件彼此独立。主题三件套只写 CSS，关掉就完全回到 DSH 默认外观；五个非主题组件只依赖 DSH 的全局 `--dsw-*`
+设计令牌、稳定的类名后缀和桌面壳 preload 桥，不依赖任何主题组件。
+
+## 界面
+
+### 1. 更清晰的视觉分区
+
+侧栏、会话区、输入区原来都是同一片白；现在用浅蓝渐变 + 白底会话卡片 + 淡蓝输入卡片分成三层，
+眼睛不用再靠留白去猜边界。窗口顶部那条 Windows 原生按钮条带也被让了出来（不再和内容争地方）。
+
+### 2. 上下文压缩，一个按钮
+
+上下文用量气泡下面多了一个「压缩上下文」——点它等于在输入框里敲 `/compact`，不用记命令。
+
+<img src="docs/screenshots/compact-button.png" width="330" alt="上下文已用的气泡，底部是压缩上下文按钮">
+
+### 3. 插件包拖进去就能装
+
+把 `.tgz` 拖进【添加插件】对话框即可：输入框右侧常驻一枚 `可拖入 .tgz` 提示，拖进去时弹出「松开即可装入安装路径」，
+松手就把完整路径填好、「安装」按钮同时亮起。装同名插件时会自动「卸载旧版 → 装新版」，不用先手动卸。
+
+![把 .tgz 拖进添加插件对话框，路径自动填好](docs/screenshots/drop-in.gif)
+
+### 4. 文件也能拖出去
+
+会话里的交付卡片、正文里指向文件的链接都能直接拖出 DSH：拖到文件夹即同名静默落盘，
+拖到浏览器/播放器就用它打开，拖动过程中跟着一枚带 `+` 的文件图标。
+
+![把交付卡片拖到文件夹，同名文件直接落盘](docs/screenshots/drag-out.gif)
+
+### 5. 其它显示修复
+
+| 项 | 之前 | 现在 |
+|---|---|---|
+| 上下文用量显示 | 气泡贴边、文字与按钮挤在一起 | 用量、明细、操作各占一行，深色浅色都不发灰 |
+| 图片查看（原图） | 右键毫无反应；关闭按钮被 Windows 窗口按钮盖住 | 右键菜单（复制图片 / 复制文件路径 / 信息）；关闭按钮下移避让 |
+| 动效 | 系统关掉「动画效果」时，「进行中」的转圈是静止的，看着像卡死 | 只把那一处转圈挂回来，其余动效仍遵循系统设置 |
+
+| 图片浏览右键菜单 | 关闭按钮避开窗口按钮 |
+|---|---|
+| ![图片右键菜单](docs/screenshots/image-menu.png) | ![关闭按钮避让标题栏](docs/screenshots/lightbox-close.png) |
+
+深色主题下同样处理（[深色·右键菜单](docs/screenshots/image-menu-dark.png)）。
+
+## 安装
+
+前置：**DeepSeek Harness 桌面版**（在 0.2.0-rc.2 上验证过）。主题三件套只改样式，Web 版里同样生效；
+五个非主题组件里，四个依赖桌面壳（`image-menu` / `plugin-drop` / `plugin-uninstall` / `file-drag`），
+`motion` 只写 CSS，所以在 Web 版里也有效。
+
+### 推荐：把 tgz 拖进「添加插件」
+
+1. 拿到 `dsh-ui-theme-azure-<版本>.tgz`；
+2. 打开【插件】→【添加插件】，把这个 tgz **拖进对话框**（也可以把完整路径粘进输入框）；
+3. 点「安装」，然后**完全退出 DSH 再重新打开**。安装会改变客户端模块的解析位置，而这份解析结果只有重启才会重扫；
+   新增的 Loader 行同样只有重启才加载。**不重启的最坏表现是「插件在跑、按钮和样式却不见了，也没有任何报错」**——
+   这不是装坏了，重启即可；
+4. `file-drag` 还要给桌面壳打一次补丁（Windows）：
+
+   ```powershell
+   node tools\patch-desktop.mjs status   # 先看当前状态
+   node tools\patch-desktop.mjs apply    # 需要时打补丁；restore 是还原（DSH 需完全退出）
+   ```
+
+装好之后打开本组合包详情页，「包含的组件」里应该有八行、都在运行。已有旧版时会自动
+「卸载旧版 → 装新版」，不用手动卸。
+
+这个 tgz 是**自包含**的：八个组件就装在包里（`node_modules/` + `bundledDependencies`），
+安装时 pnpm 只用包内副本，不联网、不查 registry。所以「拖进去就能装」在任意机器上都成立。
+
+> **为什么以前装不上**：组合包对组件的依赖如果写成 `file:...`，pnpm 会按**安装方**目录去解析，
+> 于是 `ENOENT ...\profiles\desktop\dists\xxx.tgz`——单个 tgz 分发因此不可能。
+> 这个坑现在由发版脚本消除：`tools/release.mjs` 打包时把八个组件塞进包里、依赖改写成版本号并加
+> `bundledDependencies`。而 DSH 的 Loader 恰好按**补丁文件所在目录**解析插件名
+> （`vendor/include`：`ctx.baseUrl = new URL('.', 补丁文件)`），所以八行从组合包目录出发就能命中包内组件。
+
+### 从源码安装（改代码时用）
+
+```powershell
+git clone https://github.com/buggist/dsh-ui-theme-azure.git
+```
+
+然后【添加插件】里粘贴**这个 clone 目录的绝对路径，并保留前面的 `file:` 前缀**：
+
+```
+file:C:\Users\you\dsh-ui-theme-azure
+```
+
+两点要注意：**`file:` 前缀不能省**（不带前缀时 pnpm 只做 `link:` 链接，不装组件依赖）；
+`git pull` 之后要在插件页卸载再装一次（组件版本钉在 `dists/` 的 tarball 名里）。
+
+### npm（发布后）
+
+`node tools/publish.mjs` 发的也是这个自包含产物——只需要发**一个**包，
+组件已经装在它的 `node_modules/` 里，npm 上不需要存在任何组件包。发布之后安装就是
+【添加插件】里粘一个名字。
+
+## 每个组件在做什么
+
+### 主题三件套
+
+`sidebar` 只给左侧栏那一片刷底色与渐变，并给 Windows 顶部留出原生标题栏条带的位置；`composer` 给输入卡片换淡蓝底
+外加一层柔和外阴影（新会话首屏 `data-phase="hero"` 与已有会话 `data-phase="active"` 都覆盖）；`compact` 在上下文用量气泡
+底部加一枚「压缩上下文」按钮，点它等于输入 `/compact`。
+
+三个组件都只写样式，不碰 DOM 结构，所以主题升级时最不容易出问题。
+
+### `image-menu`：桌面图片浏览修复
+
+DSH 桌面壳（Electron）**没有默认右键菜单**——主进程里那段 `webContents.on("context-menu")` 只对「可编辑区」和
+「有选中文字」建菜单，图片命中的是空分支。结果就是点开原图后右键毫无反应，也没法把图复制出来。
+
+本组件右键**任意内容图片**（小于 16×16 的图标不算）弹出菜单：
+
+- **复制图片**：取原图字节（DSH 的图片统一走同源 `…/api/file?path=<绝对路径>`），PNG 直传，JPEG/WebP/SVG 按原始像素重编码成 PNG——Chromium 的 `ClipboardItem` 只可靠支持 `image/png`；
+- **复制文件路径 / 复制图片地址**；
+- 顶部一行显示 `宽 × 高 · 格式 · 体积`；
+- Esc 只关菜单、不关图片；`Tab` / `↑↓` 移动，`Enter` 执行；
+- 只接管桌面壳（靠 `<html data-platform>` 判定，这个属性只有桌面壳 preload 会写），浏览器里保留原生右键菜单。
+
+另外一条 CSS 把原图浏览层的关闭按钮下移，避开 `titleBarOverlay` 顶部的原生窗口按钮。选择器刻意收得很窄
+（必须是「对话框的直接子按钮」且类名含 `_close`），避免误伤其它弹窗。
+
+> 如果将来 DSH 原生补上了图片右键菜单（`webContents.copyImageAt`），**请关掉这一行**：
+> 页面里的 `preventDefault` 会吞掉主进程的 `context-menu` 事件，两者不能同时开。
+
+### `plugin-drop`：把 `.tgz` 拖进安装对话框
+
+安装对话框原本只接受手输路径。桌面壳 preload 已经提供了 `window.__DSH_HOST_PATHS__.pathFor(file)`，本组件把这条能力接到对话框上：
+
+- 把 `.tgz` / `.tar.gz` 拖到窗口任意位置松手，路径自动填入，然后照常点「安装」；
+- 输入框右侧常驻一枚 `可拖入 .tgz` 的小字，说明这个框还能收拖入的文件（框里有内容时淡出）；
+- 拖动经过时出现「松开即可填入安装路径」的提示；
+- 这个 tgz 对应的插件**已经装过**时，点「安装」会自动先卸载旧版再装新版，提示条显示「检测到已安装 x.y.z，正在卸载旧版…」；
+- **不自动安装**：只填路径，安装仍由你点确认——安装是代码执行，不能被一次误拖触发；
+- 失败可见：扩展名不符、拿不到路径，都在徽章位置显示一句短原因，详情写进 `localStorage` 的 `dsh:plugin-drop:diag`。
+
+### `plugin-uninstall`：在列表里直接卸载
+
+把「卸载」从详情页提到「已安装」列表：每个插件开关的左侧一枚与详情页完全相同的按钮，确认框是 DSH 自己的 `Modal`
+（不是仿造的对话框）。
+
+### `motion`：把「进行中」的转圈找回来
+
+如果你的 Windows 关了「动画效果」（`设置 → 辅助功能 → 视觉效果 → 动画效果`），Chromium 会报告
+`prefers-reduced-motion: reduce`，而 DSH 会按无障碍规范把 `StateDot` 的转圈停掉——于是会话正在处理时，旁边那个小圆圈
+静止不动，看着像卡死。
+
+这一行**只在 `reduce` 分支里**把那个转圈挂回来：
+
+- 不复用 DSH 的 `@keyframes`（名字带构建哈希，每版都会变），自己定义 `az-state-dot-spin` / `az-state-dot-dash`，只依赖 `_spinnerMotion` / `_spinnerArc` 这两个稳定后缀；
+- 选择器全部包在 `@media (prefers-reduced-motion: reduce)` 里，正常机器上完全不产生效果；
+- 其它动效仍然遵循系统设置。
+
+### `file-drag`：把交付文件拖出 DSH
+
+默认情况下 DSH 只能「拖文件进来」，拖不出去。本组件让交付卡片和正文里的文件链接都能拖：
+
+- 拖到**文件夹**：同名静默落盘（不弹保存框，重名自动加序号）；
+- 拖到**浏览器 / 播放器**：用那个程序打开；
+- 拖出时不会再误触发输入区的「拖到此处添加」覆盖层，并带上文件图标。
+
+需要桌面壳补丁（`tools/patch-desktop.mjs`）——Electron 默认会拦掉页面发起的外部拖拽。
+
+## 开关怎么用
+
+- 关掉某个组件 = 该组件那条 Loader 行被禁用 → 它的浏览器端 bundle 不再加载 → 样式/按钮/菜单随之消失；
+- 八行全关，本组合包仍在（随时能再打开），页面上没有任何改动；
+- 开关状态写进 profile 的 `cordis.patch.yml`（按行 id 记 `disabled`），和 DSH 自带组合包是同一套机制。
+
+## 兼容性与已知边界
+
+| 事项 | 现状 |
+|---|---|
+| DSH 版本 | 在 0.2.0-rc.2 桌面版验证。DSH 升级后请先看详情页八行是否都在运行 |
+| 类名依赖 | 组件靠「类名后缀」匹配（如 `_composerSeat`、`_spinnerMotion`），构建哈希会变但后缀稳定。若某次升级后某行失效，多半是后缀变了——见 [DEVELOPMENT.md](DEVELOPMENT.md) 的排查步骤 |
+| 平台 | 主题三件套跨平台；`image-menu` 的关闭按钮避让、`file-drag` 的拖出、`plugin-drop` 的拖入只在 Windows 桌面壳上验证过 |
+| 剪贴板 | 浏览器只能写**位图**：复制图片后在资源管理器里 `Ctrl+V` 不会生成文件；GIF/WebP 动图只取首帧 |
+| 跨域图片 | 外链图没有 CORS 时取不到原始字节，会退回「按屏幕像素重绘」 |
+| 桌面壳补丁 | 只能等长就地改写 `app.asar`（重建会破坏 4 字节对齐，DSH 起不来）；DSH 每次升级都会覆盖补丁，升级后需重跑 `status` |
+
+## 开发
+
+架构、DSH 内部契约、八个踩过的坑、测试与发版流程都在 **[DEVELOPMENT.md](DEVELOPMENT.md)**。
+变更记录在 **[CHANGELOG.md](CHANGELOG.md)**，每条都写了现象、原因、做法和验证方式。
+
+```powershell
+# 语法自检（PowerShell 不会替你展开通配符）
+Get-ChildItem components\*\lib\client.js | ForEach-Object { node --check $_.FullName }
+
+# 浏览器 harness（需要 CHROME_BIN）
+$env:CHROME_BIN="...\chrome-headless-shell.exe"
+node test\run-harness.mjs harness-composer.html components\composer\lib\client.js
+
+# 发版与发布
+node tools\release.mjs 3.10.2      # 对齐版本 + 打组件 tarball + 打组合包
+node tools\publish.mjs --dry-run   # 检查 npm 发布是否就绪（不发）
+
+# 重生成 README 预览图
+node tools\capture-previews.mjs
+```
+
+## 许可
+
+[MIT](./LICENSE) © 2026 zihe liu

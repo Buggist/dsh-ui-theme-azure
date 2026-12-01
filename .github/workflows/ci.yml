@@ -1,0 +1,93 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  static:
+    name: 语法与打包自检
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: 所有 JS/MJS 语法检查
+        run: |
+          set -euo pipefail
+          count=0
+          while IFS= read -r file; do
+            node --check "$file"
+            count=$((count + 1))
+          done < <(git ls-files '*.js' '*.mjs')
+          echo "checked $count files"
+
+      - name: package.json 校验（九个包）
+        run: |
+          set -euo pipefail
+          node --input-type=module -e '
+            import fs from "node:fs";
+            const files = ["package.json", ...fs.readdirSync("components").map(name => `components/${name}/package.json`)];
+            for (const file of files) {
+              const pkg = JSON.parse(fs.readFileSync(file, "utf8"));
+              if (pkg.license !== "MIT") throw new Error(`${file}: license 不是 MIT`);
+              if (pkg.version !== JSON.parse(fs.readFileSync("package.json", "utf8")).version) throw new Error(`${file}: 版本与组合包不一致`);
+              console.log(`${pkg.name}@${pkg.version}`);
+            }
+          '
+
+      - name: 每个组件都能打包
+        run: |
+          set -euo pipefail
+          for dir in components/*; do
+            (cd "$dir" && npm pack --dry-run --silent > /dev/null)
+          done
+          npm pack --dry-run --silent > /dev/null
+
+      - name: cordis.patch.yml 的行与组件一致
+        run: |
+          set -euo pipefail
+          node --input-type=module -e '
+            import fs from "node:fs";
+            const patch = fs.readFileSync("cordis.patch.yml", "utf8");
+            const names = [...patch.matchAll(/name:\s*(dsh-ui-theme-azure-[a-z-]+)/g)].map(match => match[1]).sort();
+            const dirs = fs.readdirSync("components").map(name => `dsh-ui-theme-azure-${name}`).sort();
+            if (JSON.stringify(names) !== JSON.stringify(dirs)) throw new Error(`patch 行与组件目录不一致\n${names}\n${dirs}`);
+            console.log(`patch 行: ${names.length}`);
+          '
+
+  harness:
+    name: 浏览器 harness（可选）
+    runs-on: ubuntu-latest
+    # GitHub 托管的 runner 自带 Chrome，但版本与本地不一定一致；
+    # 这一环挂红不阻塞合并，只作为参考信号。
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: 确认 Chrome 可用
+        run: |
+          set -euo pipefail
+          which google-chrome || which google-chrome-stable || which chromium || which chromium-browser
+          echo "CHROME_BIN=$(which google-chrome || which google-chrome-stable || which chromium || which chromium-browser)" >> "$GITHUB_ENV"
+
+      - name: 跑六个 harness
+        run: |
+          set -euo pipefail
+          node test/run-harness.mjs harness-composer.html components/composer/lib/client.js
+          node test/run-harness.mjs harness.html components/image-menu/lib/client.js
+          node test/run-harness.mjs harness-plugin-uninstall.html components/plugin-uninstall/lib/client.js
+          node test/run-harness.mjs harness-file-drag.html components/file-drag/lib/client.js
+          node test/run-harness.mjs harness-drop.html components/plugin-drop/lib/client.js
+          node test/run-harness.mjs harness-motion.html components/motion/lib/client.js --force-prefers-reduced-motion

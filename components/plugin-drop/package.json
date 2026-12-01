@@ -1,0 +1,29 @@
+{
+  "name": "dsh-ui-theme-azure-plugin-drop",
+  "version": "3.10.2",
+  "license": "MIT",
+  "author": "zihe liu <poropie@foxmail.com> (https://github.com/buggist)",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/buggist/dsh-ui-theme-azure.git"
+  },
+  "homepage": "https://github.com/buggist/dsh-ui-theme-azure#readme",
+  "bugs": {
+    "url": "https://github.com/buggist/dsh-ui-theme-azure/issues"
+  },
+  "description": "非主题项 · 桌面增强：把 .tgz 插件包拖进「添加插件」对话框自动填入路径；安装同名插件时先卸载旧版再装；并改写对话框里那句过时的「请先卸载再安装新版」（桌面版）",
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./client": "./lib/client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./package.json": "./package.json"
+  },
+  "dsh": {
+    "manifestVersion": 1,
+    "client": {
+      "platform": "web"
+    }
+  }
+}

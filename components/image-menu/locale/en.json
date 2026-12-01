@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Desktop image viewer fixes",
+    "description": "Non-theme fixes: right-click an image to copy it or its path, and keep the lightbox close button clear of the Windows caption buttons. Keep enabled."
+  }
+}

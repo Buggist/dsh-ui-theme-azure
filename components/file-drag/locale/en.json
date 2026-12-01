@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Drag files out",
+    "description": "Desktop enhancement: drag a delivered file out of DSH — both deliverable cards and file links written in the transcript. Dropping it on a folder saves it under the same name with no dialog, dropping it on a browser or another app opens it there. Requires the desktop shell patch."
+  }
+}

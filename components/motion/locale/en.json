@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Spinner motion",
+    "description": "Display fix: when Windows has animation effects turned off, DSH freezes its running spinner on purpose (prefers-reduced-motion). This row brings back only that one spinner animation; every other animation still follows the system setting."
+  }
+}

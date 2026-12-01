@@ -1,0 +1,37 @@
+# dsh-ui-theme-azure 组合包：八个组件各占一条 Loader 行，
+# 因此在【插件】→ 本组合包详情页里各自拥有一个开关。
+# 八个组件是独立安装的包（见 package.json 的 file: 依赖），行名必须是包名——
+# client-modules 只把「包根」行认作客户端行，子路径行不会加载浏览器半。
+#
+# 前三条属于「UI 主题」，后五条属于「桌面增强 / 显示修复」：
+#   ui-theme-azure-image-menu      图片浏览修复（右键菜单 / 关闭按钮避让标题栏）
+#   ui-theme-azure-plugin-drop     把 .tgz 拖进「添加插件」对话框
+#   ui-theme-azure-plugin-uninstall 在「已安装」列表里直接卸载（开关左侧的原生卸载按钮）
+#   ui-theme-azure-motion          系统关了「动画效果」时，把「进行中」的转圈找回来
+#   ui-theme-azure-file-drag       把交付文件拖出 DSH（拖到文件夹静默落盘 / 拖到浏览器打开）
+# 它们都不是主题变体，只是搭同一趟车分发，关掉不影响任何主题组件。
+
+- insert:
+    - id: ui-theme-azure-sidebar
+      name: dsh-ui-theme-azure-sidebar
+
+    - id: ui-theme-azure-composer
+      name: dsh-ui-theme-azure-composer
+
+    - id: ui-theme-azure-compact
+      name: dsh-ui-theme-azure-compact
+
+    - id: ui-theme-azure-image-menu
+      name: dsh-ui-theme-azure-image-menu
+
+    - id: ui-theme-azure-plugin-drop
+      name: dsh-ui-theme-azure-plugin-drop
+
+    - id: ui-theme-azure-plugin-uninstall
+      name: dsh-ui-theme-azure-plugin-uninstall
+
+    - id: ui-theme-azure-motion
+      name: dsh-ui-theme-azure-motion
+
+    - id: ui-theme-azure-file-drag
+      name: dsh-ui-theme-azure-file-drag

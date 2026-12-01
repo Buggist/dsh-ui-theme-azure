@@ -1,0 +1,24 @@
+# 依赖与临时产物
+node_modules/
+
+# fossil（本仓库的开发主线是 fossil，它不入 git）
+*.fossil
+_FOSSIL_
+.fslckout
+.fossil-settings/
+.fossilignore
+
+# 测试与预览的临时产物
+test/last-report.json
+test/profile-*/
+docs/screenshots/*.tmp.png
+
+# 系统垃圾
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# 组合包 tgz 放在仓库外（tools/release.mjs 默认输出到上一级目录）
+/dsh-ui-theme-azure-*.tgz
+
+# 注意：dists/*.tgz 必须提交——`file:` 目录安装和 npm 发布都靠它，不要加进忽略列表。

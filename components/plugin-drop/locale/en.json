@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Drop plugin packages",
+    "description": "Non-theme desktop enhancement: drag a .tgz plugin package onto the Add plugin dialog to fill its path automatically. Desktop only."
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "name": "dsh-ui-theme-azure-plugin-uninstall",
+  "version": "3.10.2",
+  "license": "MIT",
+  "author": "zihe liu <poropie@foxmail.com> (https://github.com/buggist)",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/buggist/dsh-ui-theme-azure.git"
+  },
+  "homepage": "https://github.com/buggist/dsh-ui-theme-azure#readme",
+  "bugs": {
+    "url": "https://github.com/buggist/dsh-ui-theme-azure/issues"
+  },
+  "description": "非主题项 · 桌面增强：在【插件】页的「已安装」列表里，给每个插件开关的左侧补一枚与详情页完全相同的卸载按钮，确认框也是 DSH 自己的那个 Modal —— 省去点进详情页那一步",
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./client": "./lib/client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./package.json": "./package.json"
+  },
+  "dsh": {
+    "manifestVersion": 1,
+    "client": {
+      "platform": "web"
+    }
+  }
+}

@@ -1,0 +1,32 @@
+{
+  "name": "dsh-ui-theme-azure-composer",
+  "version": "3.10.2",
+  "license": "MIT",
+  "author": "zihe liu <poropie@foxmail.com> (https://github.com/buggist)",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/buggist/dsh-ui-theme-azure.git"
+  },
+  "homepage": "https://github.com/buggist/dsh-ui-theme-azure#readme",
+  "bugs": {
+    "url": "https://github.com/buggist/dsh-ui-theme-azure/issues"
+  },
+  "description": "输入卡片的淡背景色 + 外阴影 + 可选的顶边发丝线",
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./client": "./lib/client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./package.json": "./package.json"
+  },
+  "dsh": {
+    "manifestVersion": 1,
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-api-remotes"
+      ]
+    }
+  }
+}

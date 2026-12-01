@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>composer harness</title>
+<style>
+  /* 模拟 DSH 主题里那两件事：body 上定义输入面板底色变量，卡片消费它 */
+  body {
+    --dsw-specific-input-major: #ffffff;
+    --dsw-elevation-soft: 0 1px 2px rgba(0, 0, 0, 0.06);
+    margin: 0;
+    padding: 24px;
+    font: 14px/20px system-ui, sans-serif;
+    background: #ffffff;
+  }
+  body[data-ds-dark-theme] { --dsw-specific-input-major: #2c2c2e; background: #151517; }
+  .fak_root { display: flex; flex-direction: column; }
+  .fak_composerSeat { display: flex; padding: 12px; }
+  .fak_card {
+    width: 320px;
+    height: 48px;
+    border-radius: 12px;
+    background: var(--dsw-specific-input-major);
+    box-shadow: var(--dsw-elevation-soft);
+  }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<pre id="result">running…</pre>
+<script>
+  window.__ModuleLoader__ = { rows: [], load(row) { this.rows.push(row); } };
+
+  /** 造一份和 DSH 一致的骨架：根上带 data-phase，输入区是 _composerSeat，里面是 _card。 */
+  function buildComposer(phase) {
+    document.getElementById("app").innerHTML = "";
+    const root = document.createElement("div");
+    root.className = "fak_root";
+    root.setAttribute("data-phase", phase);
+    const seat = document.createElement("div");
+    seat.className = "fak_composerSeat";
+    const card = document.createElement("div");
+    card.className = "fak_card";
+    card.id = "card";
+    seat.appendChild(card);
+    root.appendChild(seat);
+    document.getElementById("app").appendChild(root);
+    return card;
+  }
+
+  const RGB = { light: "rgb(230, 237, 248)", dark: "rgb(47, 55, 70)", white: "rgb(255, 255, 255)" };
+  window.__RGB = RGB;
+  window.__buildComposer = buildComposer;
+</script>
+<script src="/client.js"></script>
+<script>
+(async function () {
+  const steps = [];
+  const assert = (name, ok, extra) => steps.push({ name, ok: !!ok, extra: extra === undefined ? "" : String(extra) });
+  const bg = (node) => getComputedStyle(node).backgroundColor;
+  const shadow = (node) => getComputedStyle(node).boxShadow;
+
+  try {
+    const row = window.__ModuleLoader__.rows.find((item) => item.id === "dsh-ui-theme-azure-composer");
+    assert("模块已注册", row !== undefined, row && row.id);
+    const mod = row.factory(function () { throw new Error("no require expected"); });
+    const cleanups = [];
+    mod.apply({ effect(fn) { cleanups.push(fn()); } });
+
+    // 1. 新会话首屏：data-phase="hero"（正是用户报的那种情况）
+    let card = window.__buildComposer("hero");
+    await new Promise((r) => requestAnimationFrame(() => r()));
+    assert("hero（新会话）输入卡片拿到了淡蓝底色", bg(card) === window.__RGB.light, bg(card));
+    assert("hero 输入卡片拿到了外阴影（不再是主题默认那条）",
+      shadow(card).includes("rgba") && !shadow(card).startsWith("rgb(0, 0, 0) 0px 1px 2px"), shadow(card));
+
+    // 2. 已有会话：data-phase="active"（本来就有）
+    card = window.__buildComposer("active");
+    assert("active（已有会话）输入卡片底色一致", bg(card) === window.__RGB.light, bg(card));
+
+    // 3. 过渡态 settling：DSH 自己会把输入区藏起来，我们也不用管它
+    card = window.__buildComposer("settling");
+    assert("settling 也照样套用（不会再出现白底闪一下）", bg(card) === window.__RGB.light, bg(card));
+
+    // 4. 深色主题
+    document.body.setAttribute("data-ds-dark-theme", "");
+    card = window.__buildComposer("hero");
+    assert("深色下 hero 用深色卡片底色", bg(card) === window.__RGB.dark, bg(card));
+    document.body.removeAttribute("data-ds-dark-theme");
+
+    // 5. 关掉插件后回到原样
+    for (const fn of cleanups) fn();
+    card = window.__buildComposer("hero");
+    assert("卸载后 hero 恢复主题默认白底", bg(card) === window.__RGB.white, bg(card));
+  } catch (error) {
+    steps.push({ name: "测试脚本异常", ok: false, extra: String((error && error.stack) || error) });
+  }
+
+  const failed = steps.filter((s) => !s.ok);
+  const summary = { ok: failed.length === 0, total: steps.length, failed: failed.length, steps };
+  document.getElementById("result").textContent = JSON.stringify(summary, null, 2);
+  await fetch("/report", { method: "POST", body: JSON.stringify(summary) });
+})();
+</script>
+</body>
+</html>
