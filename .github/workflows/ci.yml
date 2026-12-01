@@ -57,6 +57,9 @@ jobs:
       - name: 九个组件的客户端半都能作为插件加载（守 return module.exports）
         run: node test/client-modules.mjs
 
+      - name: 会话行的装饰逻辑（假 DOM，验替换归档 / 无归档不动 / 无桥不动）
+        run: node test/session-delete-dom.mjs
+
       - name: cordis.patch.yml 的行与组件一致
         run: |
           set -euo pipefail

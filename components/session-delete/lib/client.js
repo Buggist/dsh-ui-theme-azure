@@ -39,7 +39,7 @@ window.__ModuleLoader__.load({
 		const PLUGIN_ID = "dsh-ui-theme-azure-session-delete";
 
 		/** 诊断里记的版本号（tools/release.mjs 会跟着发版一起改）。 */
-		const VERSION = "3.11.1";
+		const VERSION = "3.11.2";
 
 		const STYLE_ID = "dsh-session-delete-style";
 		const BTN_ATTR = "data-dsh-session-delete";
@@ -49,8 +49,6 @@ window.__ModuleLoader__.load({
 
 		/** 会话行：ui-workspace 把 id 写在 data-row-key="session:<id>" 上。 */
 		const ROW_SELECTOR = '[data-row-key^="session:"]';
-		/** 行内动作区（类名带构建哈希，用后缀匹配）。 */
-		const ACTIONS_SELECTOR = '[class*="_rowActions"]';
 		/** DSH 自己那颗归档按钮的 aria-label；四种写法（归档/取消 × 中英）。 */
 		const ARCHIVE_LABELS = ["归档会话", "取消归档", "Archive session", "Unarchive session"];
 
@@ -351,7 +349,14 @@ html[data-theme="dark"] [${BTN_ATTR}], [data-theme="dark"] [${BTN_ATTR}] { color
 			return button;
 		}
 
-		/** 把某一行的归档按钮换成垃圾桶；找不到归档按钮就追加到动作区末尾。 */
+		/**
+		 * 把某一行的归档按钮换成垃圾桶。
+		 *
+		 * **不靠类名找容器**：3.11.1 失败的原因就在这里 —— 前端 CSS 里根本没有 `rowActions` 这个类
+		 * （实测只有 `_iconButton_6nhg2_511` 这类名字），所以 `[class*="_rowActions"]` 匹配不到，
+		 * 整个函数在第一道判断就返回了：既没插按钮、也没藏归档，表现就是「删除没生效」。
+		 * 现在的做法是**拿归档按钮本身当锚点**：找到了就顶替它，找不到（例如某些行不提供归档）就不动这一行。
+		 */
 		function decorate(row) {
 			// 没有桌面壳补丁就**什么都不做**：不插按钮、也不藏归档。
 			// 否则等于把「归档」这颗能用的按钮换成一颗灰的，净损失一个功能。
@@ -360,32 +365,40 @@ html[data-theme="dark"] [${BTN_ATTR}], [data-theme="dark"] [${BTN_ATTR}] { color
 			if (key === null || !key.startsWith("session:")) return;
 			const sessionId = key.slice("session:".length);
 			if (sessionId === "") return;
-			const actions = row.querySelector(ACTIONS_SELECTOR);
-			if (actions === null) return;
-			if (actions.querySelector(`[${BTN_ATTR}]`) !== null) return;
+			if (row.querySelector(`[${BTN_ATTR}]`) !== null) return;
 
-			// 标题：行里第一个非空文本块的截断（DSH 没有把标题写进 data 属性）
+			const archiveButton = Array.from(row.querySelectorAll("button"))
+				.find((candidate) => ARCHIVE_LABELS.includes(candidate.getAttribute("aria-label") ?? ""));
+			// 这一行没有归档按钮（例如当前打开的会话行、或 DSH 将来改了行为）：保持原样，别乱塞图标。
+			if (archiveButton === null || archiveButton === undefined) return;
+			const container = archiveButton.parentElement;
+			if (container === null) return;
+
+			// 标题：把整行文本压成一行截断（DSH 没把标题写进 data 属性）
 			const title = (row.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 48) || sessionId;
 			const button = makeButton(row, sessionId, title);
 
-			const archiveButton = Array.from(actions.querySelectorAll("button"))
-				.find((candidate) => ARCHIVE_LABELS.includes(candidate.getAttribute("aria-label") ?? ""));
-			if (archiveButton !== undefined) {
-				archiveButton.style.display = "none";
-				actions.insertBefore(button, archiveButton);
-			} else {
-				actions.appendChild(button);
-			}
+			archiveButton.style.display = "none";
+			container.insertBefore(button, archiveButton);
+			decorated += 1;
 		}
 
 		function scan() {
 			for (const row of document.querySelectorAll(ROW_SELECTOR)) decorate(row);
+			// 诊断：把「看到几行、装饰了几行」记下来，下次有问题一眼能看出是哪一步没走通
+			if (decorated !== lastDecorated) {
+				lastDecorated = decorated;
+				recordDiag({ event: "scan", rows: document.querySelectorAll(ROW_SELECTOR).length, decorated });
+			}
 		}
 
 		/* ───────────── 装配 ───────────── */
 
 		let observer = null;
 		let scanTimer = 0;
+		/** 已装饰的行数（只增不减），用于诊断「看到几行 / 装了几行」。 */
+		let decorated = 0;
+		let lastDecorated = -1;
 
 		function scheduleScan() {
 			window.clearTimeout(scanTimer);
