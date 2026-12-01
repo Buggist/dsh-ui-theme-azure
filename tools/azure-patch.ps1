@@ -168,6 +168,30 @@ function Save-InstallDir([string]$dir) {
 	} catch { }
 }
 
+# 跑 node 并把它的输出按 UTF-8 读回来。
+# 为什么要绕一趟文件：node 的输出永远是 UTF-8，而 PowerShell 5.1 在 GBK 控制台下会按 936
+# 解码管道里的原生命令输出 —— 中文就成了「鏂扮増鍒犻櫎…」那种乱码（3.11.7 的用户截图）。
+# 写进临时文件、再用 [IO.File]::ReadAllText(..., UTF8) 读，和代码页彻底无关。
+function Invoke-Node([string]$scriptPath, [string[]]$argumentList = @()) {
+	$outFile = Join-Path $env:TEMP ('dsh-azure-node-' + [guid]::NewGuid().ToString('n') + '.out')
+	$errFile = "$outFile.err"
+	try {
+		$arguments = @($scriptPath) + $argumentList
+		$proc = Start-Process -FilePath $node -ArgumentList $arguments -NoNewWindow -Wait -PassThru -RedirectStandardOutput $outFile -RedirectStandardError $errFile
+		$lines = @()
+		if (Test-Path $outFile) { $lines += ([IO.File]::ReadAllText($outFile, [Text.Encoding]::UTF8) -split "`r?`n") }
+		if (Test-Path $errFile) {
+			$errText = [IO.File]::ReadAllText($errFile, [Text.Encoding]::UTF8)
+			if ($errText.Trim() -ne '') { $lines += ($errText -split "`r?`n") }
+		}
+		foreach ($line in $lines) { if ($line.Trim() -ne '') { Say $line } }
+		return $proc.ExitCode
+	} finally {
+		Remove-Item $outFile -Force -ErrorAction SilentlyContinue
+		Remove-Item $errFile -Force -ErrorAction SilentlyContinue
+	}
+}
+
 # 直接按字节找两个桥的名字，比解析 status 的中文输出可靠。
 function Test-Channels([string]$asar) {
 	$js = @'
@@ -248,7 +272,7 @@ try {
 
 	# 让 patch-desktop.mjs 也针对这个 asar（默认它指向真实安装位置）
 	$env:DSH_ASAR = $asar
-	& $node (Join-Path $tools 'patch-desktop.mjs') status 2>&1 | ForEach-Object { Say $_ }
+	$null = Invoke-Node (Join-Path $tools 'patch-desktop.mjs') @('status')
 	$before = Test-Channels $asar
 	Say "字节级自检：$($before.Text)"
 	if ($before.Text -match 'sdel=old') {
@@ -270,14 +294,13 @@ try {
 		Say ''
 		Say '-- 打补丁 --'
 		$env:DSH_ASAR = $asar
-		& $node (Join-Path $tools 'patch-desktop.mjs') apply 2>&1 | ForEach-Object { Say $_ }
-		$applyCode = $LASTEXITCODE
+		$applyCode = Invoke-Node (Join-Path $tools 'patch-desktop.mjs') @('apply')
 		Say "apply 退出码：$applyCode"
 		$after = Test-Channels $asar
 		Say "打完之后：$($after.Text)"
 		if ($applyCode -ne 0 -or -not $after.Ok) {
 			Say '自检没过：不是两个通道都在。自动回滚，别把半成品留着。'
-			& $node (Join-Path $tools 'patch-desktop.mjs') restore 2>&1 | ForEach-Object { Say $_ }
+			$null = Invoke-Node (Join-Path $tools 'patch-desktop.mjs') @('restore')
 			throw '补丁没打成功，已回滚到备份。把 tools\azure-patch.log 发我看看。'
 		}
 		Say '自检通过：两条通道都在。'
@@ -295,8 +318,8 @@ try {
 		Say ''
 		Say '-- 还原 --'
 		$env:DSH_ASAR = $asar
-		& $node (Join-Path $tools 'patch-desktop.mjs') restore 2>&1 | ForEach-Object { Say $_ }
-		Say "restore 退出码：$LASTEXITCODE"
+		$restoreCode = Invoke-Node (Join-Path $tools 'patch-desktop.mjs') @('restore')
+		Say "restore 退出码：$restoreCode"
 		$after = Test-Channels $asar
 		Say "还原之后：$($after.Text)"
 		if ($after.Ok) { throw '还原后自检发现补丁还在，请手动检查。' }
