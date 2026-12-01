@@ -37,6 +37,8 @@ const asarPath = process.env.DSH_ASAR ?? DEFAULT_ASAR;
 const backupPath = `${asarPath}.bak-drag-out`;
 const command = process.argv[2] ?? "status";
 const MARKER = "dsh-ext-drag-out";
+/** 第二组补丁（删除会话）的标记；和拖出互不干扰，各占一个注释位。 */
+const SDEL_MARKER = "dsh-ext-sdel";
 
 const ICON_PNG =
 	"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
@@ -48,6 +50,23 @@ const MAIN_PATCH =
 /** preload：把「开始拖出」暴露给页面，带上可选的拖拽图标。 */
 const PRELOAD_PATCH =
 	`/*${MARKER}:p2i*/;try{electron.contextBridge.exposeInMainWorld("__DSH_DRAG_OUT__",{file:(p,i)=>electron.ipcRenderer.send("dsh-ext:start-drag",p,typeof i==="string"?i:"")})}catch{}`;
+
+/**
+ * main.js：删除一个会话的日志目录。
+ *
+ * 这是全仓库唯一一处「删用户数据」的代码，所以三道校验一道不少：
+ *   1. id 必须长成 `session-<uuid>`，别的字符串一律拒绝；
+ *   2. 目标路径必须是 `<DSH_HOME>/sessions/<一级目录>/<id>`，目录名就是那个 id；
+ *   3. 目录里必须真的有 `session.v<N>.jsonl[.zstd]`，否则不认。
+ * 任一条不满足就什么都不删。删失败（会话还开着、文件被占用）把原因带回页面，不静默吞掉。
+ * 页面用 `window.__DSH_SESSION_DELETE__.remove(id)` 调到它。
+ */
+const SDEL_MAIN_PATCH =
+	`/*${SDEL_MARKER}:p3i*/;try{const F=require("fs"),P=require("path"),O=require("os"),R=P.join(process.env.DSH_HOME||P.join(O.homedir(),".dsh"),"sessions"),ID=/^session-[0-9a-f-]{36}$/,LOG=/^session\\.v\\d+\\.jsonl/;ipcMain.handle("dsh-ext:sdel",(e,v)=>{if(!ID.test(v))return{ok:0,err:"bad id"};let n=0,E="";try{for(const d of F.readdirSync(R)){const c=P.join(R,d,v);if(!F.existsSync(c)||!F.readdirSync(c).some(x=>LOG.test(x)))continue;F.rmSync(c,{recursive:true,force:true});n++}}catch(x){E=String(x.message||x)}return{ok:n,err:E}})}catch{}`;
+
+/** preload：把「删除会话」暴露给页面。 */
+const SDEL_PRELOAD_PATCH =
+	`/*${SDEL_MARKER}:p4i*/;try{electron.contextBridge.exposeInMainWorld("__DSH_SESSION_DELETE__",{remove:v=>electron.ipcRenderer.invoke("dsh-ext:sdel",v)})}catch{}`;
 
 /** 3.5.0 装过的旧版补丁（不带图标参数）。保留原文是为了能原地升级成新版。 */
 const LEGACY_MAIN_PATCH =
@@ -88,12 +107,20 @@ function status() {
 	const preloadItem = fileOf(entries, "lib/preload-app.cjs");
 	const mainText = mainItem === undefined ? "" : contentOf(buffer, dataStart, mainItem).toString("utf8");
 	const preloadText = preloadItem === undefined ? "" : contentOf(buffer, dataStart, preloadItem).toString("utf8");
-	const current = mainText.includes(`${MARKER}:p1i`) && preloadText.includes(`${MARKER}:p2i`);
+	const drag = mainText.includes(`${MARKER}:p1i`) && preloadText.includes(`${MARKER}:p2i`);
+	const sdel = mainText.includes(`${SDEL_MARKER}:p3i`) && preloadText.includes(`${SDEL_MARKER}:p4i`);
 	const legacy = mainText.includes(`${MARKER}:p1*/`) && preloadText.includes(`${MARKER}:p2*/`);
+	const label = drag && sdel ? "已打补丁（拖出 + 删除会话）"
+		: drag ? "已打补丁（只有拖出，缺「删除会话」，再跑一次 apply）"
+		: legacy ? "已打旧版补丁（再跑一次 apply 可升级）"
+		: sdel ? "状态异常：有删除补丁但没有拖出补丁，先 restore 再 apply"
+		: "未打补丁";
 	console.log(`app.asar: ${asarPath}`);
 	console.log(`备份: ${fs.existsSync(backupPath) ? backupPath : "（无）"}`);
-	console.log(`状态: ${current ? "已打补丁（最新，带拖拽图标）" : legacy ? "已打旧版补丁（再跑一次 apply 可升到带图标版）" : "未打补丁"}`);
-	return current;
+	console.log(`状态: ${label}`);
+	console.log(`  拖出 window.__DSH_DRAG_OUT__          ${drag ? "有" : "无"}`);
+	console.log(`  删除 window.__DSH_SESSION_DELETE__    ${sdel ? "有" : "无"}`);
+	return drag && sdel;
 }
 
 /**
@@ -208,34 +235,50 @@ function apply() {
 	}
 	const mainText = contentOf(buffer, dataStart, mainItem).toString("utf8");
 	const preloadText = contentOf(buffer, dataStart, preloadItem).toString("utf8");
-	if (mainText.includes(`${MARKER}:p1i`) && preloadText.includes(`${MARKER}:p2i`)) {
-		console.log("已经打过补丁（最新版），无需重复。");
+	const full = (text) => text.includes(`${MARKER}:p1i`) && text.includes(`${SDEL_MARKER}:p3i`);
+	if (full(mainText) && preloadText.includes(`${MARKER}:p2i`) && preloadText.includes(`${SDEL_MARKER}:p4i`)) {
+		console.log("已经打过补丁（拖出 + 删除会话），无需重复。");
 		return;
 	}
 	if (!preloadText.includes('require("electron")')) throw new Error("preload 结构和预期不符");
 
-	let mainOut;
-	let preloadOut;
-	if (mainText.includes(`${MARKER}:p1*/`) && preloadText.includes(`${MARKER}:p2*/`)) {
-		// 旧版补丁 → 原地升级（不重新找注释，用旧代码后面那块空格当空间）
-		const mainUpgraded = upgradeSlot(mainText, LEGACY_MAIN_PATCH, MAIN_PATCH);
-		const preloadUpgraded = upgradeSlot(preloadText, LEGACY_PRELOAD_PATCH, PRELOAD_PATCH);
+	let mainNext = mainText;
+	let preloadNext = preloadText;
+
+	// 3.5.0 装过的旧版拖出补丁 → 先原地升级（不重新找注释，用旧代码后面那块空格当空间）
+	if (mainNext.includes(`${MARKER}:p1*/`) && preloadNext.includes(`${MARKER}:p2*/`)) {
+		const mainUpgraded = upgradeSlot(mainNext, LEGACY_MAIN_PATCH, MAIN_PATCH);
+		const preloadUpgraded = upgradeSlot(preloadNext, LEGACY_PRELOAD_PATCH, PRELOAD_PATCH);
 		if (mainUpgraded === null || preloadUpgraded === null) {
 			throw new Error("旧版补丁的占位空间不够升级：先 restore 再 apply（会重新挑更大的注释位）");
 		}
-		mainOut = Buffer.from(mainUpgraded.text, "utf8");
-		preloadOut = Buffer.from(preloadUpgraded.text, "utf8");
-		console.log(`旧版补丁就地升级：main.js 可用 ${mainUpgraded.room} 字节，preload 可用 ${preloadUpgraded.room} 字节`);
-	} else {
-		const mainSlot = findCommentSlot(mainText, MAIN_PATCH);
-		if (mainSlot === null) throw new Error("main.js 里没找到够大的顶层注释可用作占位");
-		const preloadSlot = findCommentSlot(preloadText, PRELOAD_PATCH);
-		if (preloadSlot === null) throw new Error("preload 里没找到够大的顶层注释可用作占位");
-		mainOut = Buffer.from(mainSlot.text, "utf8");
-		preloadOut = Buffer.from(preloadSlot.text, "utf8");
-		console.log(`main.js 占位注释 ${mainSlot.bytes} 字节，补丁 ${Buffer.byteLength(MAIN_PATCH)} 字节`);
-		console.log(`preload 占位注释 ${preloadSlot.bytes} 字节，补丁 ${Buffer.byteLength(PRELOAD_PATCH)} 字节`);
+		mainNext = mainUpgraded.text;
+		preloadNext = preloadUpgraded.text;
+		console.log(`旧版拖出补丁就地升级：main.js 可用 ${mainUpgraded.room} 字节，preload 可用 ${preloadUpgraded.room} 字节`);
 	}
+
+	/** 把一条补丁装进这个文件的下一个够大的顶层注释位；已经装过就原样返回。 */
+	function install(text, code, tag, label) {
+		if (text.includes(tag)) {
+			console.log(`${label}: 已有，跳过`);
+			return text;
+		}
+		const slot = findCommentSlot(text, code);
+		if (slot === null) {
+			throw new Error(`${label} 里没有够大的顶层注释位：补丁 ${Buffer.byteLength(code, "utf8")} 字节。`
+				+ "先 restore 再 apply 会重新挑位置；仍失败说明这一版 app.asar 没有余量，只能等 DSH 升级后再试。");
+		}
+		console.log(`${label}: 占用注释 ${slot.bytes} 字节，补丁 ${Buffer.byteLength(code, "utf8")} 字节`);
+		return slot.text;
+	}
+
+	mainNext = install(mainNext, MAIN_PATCH, `${MARKER}:p1i`, "main.js 拖出");
+	mainNext = install(mainNext, SDEL_MAIN_PATCH, `${SDEL_MARKER}:p3i`, "main.js 删除会话");
+	preloadNext = install(preloadNext, PRELOAD_PATCH, `${MARKER}:p2i`, "preload 拖出");
+	preloadNext = install(preloadNext, SDEL_PRELOAD_PATCH, `${SDEL_MARKER}:p4i`, "preload 删除会话");
+
+	const mainOut = Buffer.from(mainNext, "utf8");
+	const preloadOut = Buffer.from(preloadNext, "utf8");
 
 	// 等长：字节数必须和原文件一模一样，否则文件大小会变
 	if (mainOut.length !== contentOf(buffer, dataStart, mainItem).length) throw new Error("内部错误：main.js 长度不一致");
@@ -283,8 +326,16 @@ function apply() {
 		if (mismatches > 8) break;
 	}
 	if (mismatches > 0) throw new Error(`复核失败：补丁范围外有 ${mismatches} 个字节变了`);
-	if (!after.subarray(mainAt, mainAt + mainOut.length).toString("utf8").includes(`${MARKER}:p1i`)) throw new Error("复核失败：main.js 里没写进去");
-	if (!after.subarray(preloadAt, preloadAt + preloadOut.length).toString("utf8").includes(`${MARKER}:p2i`)) throw new Error("复核失败：preload 里没写进去");
+	const written = after.subarray(mainAt, mainAt + mainOut.length).toString("utf8");
+	const writtenPreload = after.subarray(preloadAt, preloadAt + preloadOut.length).toString("utf8");
+	for (const [text, tag, label] of [
+		[written, `${MARKER}:p1i`, "main.js 拖出"],
+		[written, `${SDEL_MARKER}:p3i`, "main.js 删除会话"],
+		[writtenPreload, `${MARKER}:p2i`, "preload 拖出"],
+		[writtenPreload, `${SDEL_MARKER}:p4i`, "preload 删除会话"],
+	]) {
+		if (!text.includes(tag)) throw new Error(`复核失败：${label} 没写进去`);
+	}
 
 	console.log(`已原地写入 ${asarPath}（大小不变：${after.length} 字节，头部未改动）`);
 	console.log("请重启 DSH；验收：node tools/patch-desktop.mjs status");

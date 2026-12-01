@@ -1,0 +1,410 @@
+/**
+ * dsh-ui-theme-azure-session-delete —— 在会话行里直接删除会话（**桌面增强**）。
+ *
+ * 要解决的事：DSH 只有「归档」，归档既不释放磁盘、也要在「全部对话（显示已归档）」里继续躺着。
+ * 这个组件在会话行的动作区补一枚红色垃圾桶，点它弹 DSH 自己的确认框，确认后**真的删掉**
+ * `<DSH_HOME>/sessions/<项目>/<会话 id>/` 那个目录。
+ *
+ * 为什么删除要过桌面壳的补丁，而不是像别的组件那样纯前端：
+ *   渲染进程没有文件系统权限，DSH 也没有 session 级的删除接口（`workspace/*` 里只有
+ *   archiveSession / unarchiveSession；`workspace/delete` 删的是「工作区」不是会话）。
+ *   真正的 rm 只能由主进程做，所以本组件依赖 `tools/patch-desktop.mjs` 打进去的
+ *   `window.__DSH_SESSION_DELETE__`（主进程 handler 带三重校验：id 形状、目录名就是 id、
+ *   目录里必须有 `session.v*.jsonl`；那段的单元测试在 `test/session-delete-patch.mjs`）。
+ *
+ * 为什么先归档再删：
+ *   列表里的行来自「启动时扫到的会话头」，删掉文件之后那一行照样在，点它还会报错，
+ *   要等 DSH 重启才消失。归档是即时生效的，所以顺序是「先归档让它立刻消失 → 再删文件」。
+ *   归档同时会停掉它正在跑的工作（`stopActivity`），避免我们删一个还在写的日志。
+ *
+ * 三条边界：
+ *   1) **替换而不是新增**：归档按钮被这一枚取代（归档本身还在 ··· 菜单里，Ctrl+Shift+A 也还在），
+ *      行里不会多出一个图标位；
+ *   2) **没有补丁就不给按**：拿不到 `__DSH_SESSION_DELETE__` 时按钮照常显示，但确认框里写清楚
+ *      「需要先打桌面壳补丁」，确认按钮禁用——不做一个点了没反应的按钮；
+ *   3) **失败要说出来**：归档失败、删除失败（会话还开着、文件被占用）、通道缺失，都会弹提示条
+ *      并把诊断写进 localStorage 的 `dsh:session-delete:diag`。
+ */
+window.__ModuleLoader__.load({
+	id: "dsh-ui-theme-azure-session-delete",
+	factory: (require) => {
+		var module = { exports: {} };
+		var exports = module.exports;
+		Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
+
+		/** 插件标识，与 package.json 的 name 一致。 */
+		const PLUGIN_ID = "dsh-ui-theme-azure-session-delete";
+
+		/** 诊断里记的版本号（tools/release.mjs 会跟着发版一起改）。 */
+		const VERSION = "3.11.0";
+
+		const STYLE_ID = "dsh-session-delete-style";
+		const BTN_ATTR = "data-dsh-session-delete";
+		const TOAST_ID = "dsh-session-delete-toast";
+		const DIALOG_ID = "dsh-session-delete-dialog";
+		const DIAG_KEY = "dsh:session-delete:diag";
+
+		/** 会话行：ui-workspace 把 id 写在 data-row-key="session:<id>" 上。 */
+		const ROW_SELECTOR = '[data-row-key^="session:"]';
+		/** 行内动作区（类名带构建哈希，用后缀匹配）。 */
+		const ACTIONS_SELECTOR = '[class*="_rowActions"]';
+		/** DSH 自己那颗归档按钮的 aria-label；四种写法（归档/取消 × 中英）。 */
+		const ARCHIVE_LABELS = ["归档会话", "取消归档", "Archive session", "Unarchive session"];
+
+		const HINT_NO_BRIDGE = "桌面壳还没打删除补丁：完全退出 DSH，运行 node tools\\patch-desktop.mjs apply，再打开";
+		const HINT_STOPPED = "已删除（归档 + 日志目录）";
+		const HINT_ARCHIVED_ONLY = "已归档，但日志目录没删掉";
+
+		const CSS = `
+[${BTN_ATTR}] {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	justify-content: center;
+	width: 24px;
+	height: 24px;
+	padding: 0;
+	border: 0;
+	border-radius: 6px;
+	background: transparent;
+	color: #d64541;
+	cursor: pointer;
+}
+[${BTN_ATTR}]:hover { background: rgba(214, 69, 65, 0.12); }
+[${BTN_ATTR}]:focus-visible { outline: 2px solid #d64541; outline-offset: 1px; }
+[${BTN_ATTR}][disabled] { color: #b0b6c1; cursor: not-allowed; background: transparent; }
+html[data-theme="dark"] [${BTN_ATTR}], [data-theme="dark"] [${BTN_ATTR}] { color: #ff7b74; }
+#${TOAST_ID} {
+	position: fixed;
+	left: 50%;
+	bottom: 28px;
+	transform: translateX(-50%);
+	z-index: 9999;
+	max-width: min(560px, 82vw);
+	padding: 10px 14px;
+	border-radius: 10px;
+	font-size: 13px;
+	line-height: 1.5;
+	color: #f5f7fb;
+	background: rgba(32, 38, 51, 0.94);
+	box-shadow: 0 8px 28px rgba(15, 22, 36, 0.28);
+}
+#${TOAST_ID}[data-error] { background: rgba(150, 40, 38, 0.95); }
+`;
+
+		/* ───────────── 诊断 ───────────── */
+
+		let loadError = "";
+
+		function recordDiag(extra) {
+			try {
+				window.localStorage.setItem(DIAG_KEY, JSON.stringify({
+					at: Date.now(),
+					version: VERSION,
+					hasBridge: bridgeAvailable(),
+					...(loadError === "" ? {} : { loadError }),
+					...extra
+				}));
+			} catch (_error) {
+				// localStorage 不可用就算了
+			}
+		}
+
+		/** 桌面壳补丁是否在位。 */
+		function bridgeAvailable() {
+			const bridge = window.__DSH_SESSION_DELETE__;
+			return bridge !== null && bridge !== undefined && typeof bridge.remove === "function";
+		}
+
+		/* ───────────── 宿主 UI 组件库 ───────────── */
+
+		let ui = null;
+		let uiFailed = false;
+
+		function loadUi() {
+			if (ui !== null) return ui;
+			if (uiFailed) return null;
+			try {
+				const React = require("react");
+				const client = require("react-dom/client");
+				const primitives = require("@deepseek-ai/dsh-client-ui-primitives");
+				const createRoot = client === null || client === undefined ? undefined : client.createRoot;
+				if (React === null || React === undefined || typeof React.createElement !== "function") throw new Error("react 不可用");
+				if (typeof createRoot !== "function") throw new Error("react-dom/client.createRoot 不可用");
+				// Button 是 forwardRef 出来的，typeof 是 "object"：只能判空，不能判函数（3.8.0 的坑）。
+				if (primitives === null || primitives === undefined || primitives.Modal === null || primitives.Modal === undefined) {
+					throw new Error("primitives.Modal 不可用");
+				}
+				ui = {
+					React,
+					createRoot,
+					Modal: primitives.Modal,
+					Button: primitives.Button,
+					IconTrash: primitives.IconTrashOutlineRegular
+				};
+			} catch (error) {
+				uiFailed = true;
+				loadError = String((error && error.message) || error);
+				recordDiag({ event: "no-ui" });
+				return null;
+			}
+			return ui;
+		}
+
+		/* ───────────── 提示条 ───────────── */
+
+		let toastTimer = 0;
+
+		function showToast(text, options) {
+			const isError = options !== undefined && options.error === true;
+			let node = document.getElementById(TOAST_ID);
+			if (node === null) {
+				node = document.createElement("div");
+				node.id = TOAST_ID;
+				node.setAttribute("role", "status");
+				document.body.appendChild(node);
+			}
+			if (isError) node.setAttribute("data-error", "");
+			else node.removeAttribute("data-error");
+			node.textContent = text;
+			window.clearTimeout(toastTimer);
+			toastTimer = window.setTimeout(() => node.remove(), 7000);
+		}
+
+		/* ───────────── 宿主服务 ───────────── */
+
+		let ctxRef = null;
+		let workspaceCtx = null;
+
+		/**
+		 * `workspaces` 是 workspace-controller 客户端半注册的服务（`super(ctx, 'workspaces')`）。
+		 * 拿不到就退化成「不归档、只删文件」，并在诊断里记一笔。
+		 */
+		function bindWorkspaces() {
+			if (typeof ctxRef?.inject !== "function") return;
+			try {
+				ctxRef.inject(["workspaces"], (ctx) => {
+					workspaceCtx = ctx;
+					recordDiag({ event: "workspaces-ready" });
+				});
+			} catch (error) {
+				recordDiag({ event: "workspaces-failed", message: String((error && error.message) || error) });
+			}
+		}
+
+		/** 归档一个会话（让它立刻从列表消失，并停掉正在跑的工作）。 */
+		async function archiveSession(sessionId) {
+			const service = workspaceCtx?.workspaces;
+			if (service === null || service === undefined || typeof service.archiveSession !== "function") {
+				recordDiag({ event: "archive-unavailable" });
+				return false;
+			}
+			await service.archiveSession(sessionId, { stopActivity: true });
+			return true;
+		}
+
+		/* ───────────── 确认框 ───────────── */
+
+		let dialogRoot = null;
+		let dialogHost = null;
+		let closeDialog = null;
+
+		/**
+		 * 打开「删除会话」确认框。用 DSH 自己的 Modal，跟归档确认框长得一模一样。
+		 * @param row - 会话行元素（确认成功后直接从 DOM 里摘掉，等下次渲染自己消失）。
+		 * @param sessionId - 要删的会话。
+		 * @param title - 行标题，写进确认框。
+		 */
+		function openDialog(row, sessionId, title) {
+			const parts = loadUi();
+			if (parts === null) {
+				showToast("DSH 的组件接口不可用，暂时不能删除会话", { error: true });
+				return;
+			}
+			closeDialog?.();
+			if (dialogRoot === null) {
+				dialogHost = document.createElement("div");
+				dialogHost.id = DIALOG_ID;
+				document.body.appendChild(dialogHost);
+				dialogRoot = parts.createRoot(dialogHost);
+			}
+
+			const { React, Modal, Button, IconTrash } = parts;
+			const hasBridge = bridgeAvailable();
+
+			const destroy = () => {
+				closeDialog = null;
+				dialogRoot?.render(null);
+			};
+
+			const Form = () => {
+				const [busy, setBusy] = React.useState(false);
+				const [error, setError] = React.useState(null);
+				const close = () => {
+					if (busy) return;
+					destroy();
+				};
+				const confirm = () => {
+					setBusy(true);
+					setError(null);
+					(async () => {
+						let archived = false;
+						try {
+							archived = await archiveSession(sessionId);
+						} catch (reason) {
+							setBusy(false);
+							setError(`归档失败：${String((reason && reason.message) || reason)}`);
+							recordDiag({ event: "archive-rejected", sessionId, message: String((reason && reason.message) || reason) });
+							return;
+						}
+						try {
+							const result = await window.__DSH_SESSION_DELETE__.remove(sessionId);
+							if (result !== null && result !== undefined && result.ok > 0) {
+								row.remove();
+								destroy();
+								showToast(HINT_STOPPED);
+								recordDiag({ event: "deleted", sessionId, removed: result.ok, archived });
+								return;
+							}
+							setBusy(false);
+							const why = result?.err !== undefined && result.err !== "" ? String(result.err) : "没找到这个会话的日志目录";
+							setError(why);
+							showToast(archived ? `${HINT_ARCHIVED_ONLY}：${why}` : why, { error: true });
+							recordDiag({ event: "delete-failed", sessionId, why, archived });
+						} catch (reason) {
+							setBusy(false);
+							const why = String((reason && reason.message) || reason);
+							setError(why);
+							recordDiag({ event: "delete-rejected", sessionId, why, archived });
+						}
+					})();
+				};
+				return React.createElement(
+					Modal,
+					{
+						open: true,
+						onClose: close,
+						title: "删除会话？",
+						description: `「${title}」的会话日志会从磁盘上删除，不可恢复。正在运行的工作会先被停止（会话会先归档，所以列表里这一行立刻消失）。`,
+						footer: React.createElement(
+							React.Fragment,
+							null,
+							React.createElement(Button, { variant: "outline", disabled: busy, onClick: close }, "取消"),
+							React.createElement(
+								Button,
+								{ variant: "outline", className: "dsh-session-delete-danger", disabled: busy || !hasBridge, onClick: confirm },
+								busy ? "正在删除…" : "删除"
+							)
+						)
+					},
+					React.createElement(
+						"div",
+						{ className: "dsh-session-delete-body" },
+						React.createElement(
+							"p",
+							{ className: "dsh-session-delete-path" },
+							React.createElement("code", null, `<DSH_HOME>\\sessions\\<项目>\\${sessionId}`)
+						),
+						hasBridge ? null : React.createElement("p", { className: "dsh-session-delete-warn" }, HINT_NO_BRIDGE),
+						error === null ? null : React.createElement("p", { className: "dsh-session-delete-error", role: "alert" }, error)
+					)
+				);
+			};
+
+			dialogRoot.render(React.createElement(Form));
+			closeDialog = destroy;
+		}
+
+		/* ───────────── 行内按钮 ───────────── */
+
+		/** 造一枚垃圾桶按钮（纯 DOM，不用 React，免得每行挂一个 root）。 */
+		function makeButton(row, sessionId, title) {
+			const svgNs = "http://www.w3.org/2000/svg";
+			const button = document.createElement("button");
+			button.type = "button";
+			button.setAttribute(BTN_ATTR, sessionId);
+			button.setAttribute("aria-label", "删除会话");
+			button.title = "删除会话";
+			if (!bridgeAvailable()) button.disabled = true;
+			const svg = document.createElementNS(svgNs, "svg");
+			svg.setAttribute("width", "14");
+			svg.setAttribute("height", "14");
+			svg.setAttribute("viewBox", "0 0 16 16");
+			svg.setAttribute("fill", "none");
+			svg.setAttribute("aria-hidden", "true");
+			const trash = document.createElementNS(svgNs, "path");
+			trash.setAttribute("d", "M5.5 2h5M2.5 4.5h11M4.5 4.5l.6 8.2a1.3 1.3 0 0 0 1.3 1.2h3.2a1.3 1.3 0 0 0 1.3-1.2l.6-8.2M6.5 7v4M9.5 7v4");
+			trash.setAttribute("stroke", "currentColor");
+			trash.setAttribute("stroke-width", "1.3");
+			trash.setAttribute("stroke-linecap", "round");
+			trash.setAttribute("stroke-linejoin", "round");
+			svg.appendChild(trash);
+			button.appendChild(svg);
+			button.addEventListener("click", (event) => {
+				event.preventDefault();
+				event.stopPropagation();
+				openDialog(row, sessionId, title);
+			});
+			return button;
+		}
+
+		/** 把某一行的归档按钮换成垃圾桶；找不到归档按钮就追加到动作区末尾。 */
+		function decorate(row) {
+			const key = row.getAttribute("data-row-key");
+			if (key === null || !key.startsWith("session:")) return;
+			const sessionId = key.slice("session:".length);
+			if (sessionId === "") return;
+			const actions = row.querySelector(ACTIONS_SELECTOR);
+			if (actions === null) return;
+			if (actions.querySelector(`[${BTN_ATTR}]`) !== null) return;
+
+			// 标题：行里第一个非空文本块的截断（DSH 没有把标题写进 data 属性）
+			const title = (row.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 48) || sessionId;
+			const button = makeButton(row, sessionId, title);
+
+			const archiveButton = Array.from(actions.querySelectorAll("button"))
+				.find((candidate) => ARCHIVE_LABELS.includes(candidate.getAttribute("aria-label") ?? ""));
+			if (archiveButton !== undefined) {
+				archiveButton.style.display = "none";
+				actions.insertBefore(button, archiveButton);
+			} else {
+				actions.appendChild(button);
+			}
+		}
+
+		function scan() {
+			for (const row of document.querySelectorAll(ROW_SELECTOR)) decorate(row);
+		}
+
+		/* ───────────── 装配 ───────────── */
+
+		let observer = null;
+		let scanTimer = 0;
+
+		function scheduleScan() {
+			window.clearTimeout(scanTimer);
+			scanTimer = window.setTimeout(scan, 120);
+		}
+
+		function apply(ctx) {
+			ctxRef = ctx;
+			loadUi();
+			bindWorkspaces();
+
+			if (document.getElementById(STYLE_ID) === null) {
+				const style = document.createElement("style");
+				style.id = STYLE_ID;
+				style.textContent = CSS;
+				document.head.appendChild(style);
+			}
+
+			scan();
+			observer = new MutationObserver(scheduleScan);
+			observer.observe(document.body, { childList: true, subtree: true });
+			recordDiag({ event: "applied" });
+		}
+
+		exports.apply = apply;
+		exports.inject = ["workspaces"];
+	},
+});

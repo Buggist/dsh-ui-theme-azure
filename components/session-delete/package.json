@@ -1,0 +1,29 @@
+{
+  "name": "dsh-ui-theme-azure-session-delete",
+  "version": "3.11.0",
+  "license": "MIT",
+  "author": "zihe liu <poropie@foxmail.com> (https://github.com/buggist)",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/buggist/dsh-ui-theme-azure.git"
+  },
+  "homepage": "https://github.com/buggist/dsh-ui-theme-azure#readme",
+  "bugs": {
+    "url": "https://github.com/buggist/dsh-ui-theme-azure/issues"
+  },
+  "description": "非主题项 · 桌面增强：在会话行的动作区用一枚红色垃圾桶取代「归档」，确认后直接删掉该会话的日志目录（需要一次性桌面壳补丁）",
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./client": "./lib/client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./package.json": "./package.json"
+  },
+  "dsh": {
+    "manifestVersion": 1,
+    "client": {
+      "platform": "web"
+    }
+  }
+}

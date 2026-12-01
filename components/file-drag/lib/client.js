@@ -158,7 +158,7 @@ window.__ModuleLoader__.load({
 
 		function recordDiag(extra) {
 			try {
-				window.localStorage.setItem(DIAG_KEY, JSON.stringify({ at: Date.now(), version: "3.10.2", ...extra }));
+				window.localStorage.setItem(DIAG_KEY, JSON.stringify({ at: Date.now(), version: "3.11.0", ...extra }));
 			} catch (_error) {
 				// localStorage 不可用就算了
 			}

@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Delete session",
+    "description": "Desktop enhancement: a red trash button in the session row replaces Archive; confirming deletes that session's log directory from disk (it archives first so the row disappears at once). Needs a one-time desktop-shell patch; Archive itself still lives in the ... menu."
+  }
+}
