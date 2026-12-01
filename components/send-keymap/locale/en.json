@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Composer keys",
+    "description": "Non-theme · Keymap: Enter inserts a newline, Ctrl/Cmd+Enter sends. Shift+Enter keeps working as newline too."
+  }
+}

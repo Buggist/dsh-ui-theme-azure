@@ -13,6 +13,31 @@
 
 ---
 
+## 3.12.0 新增：第十个组件 `send-keymap` —— Enter 换行、Ctrl+Enter 发送
+
+现象（用户提的）：DSH 沿用「Enter 发送 / Shift+Enter 换行」。写长 prompt 时 Enter 太容易误触，
+一发就是半截消息；而**换行**才是高频动作，却被压在组合键上。所以把两者换回来。
+
+做法（不动宿主代码、不碰 DOM 结构）：
+
+- 在 **window 捕获阶段**拦 `keydown`，比 Lexical 挂在编辑器上的监听更早；
+- **纯 Enter**：`preventDefault + stopPropagation`，然后给编辑器**重放一个 `shiftKey:true` 的 Enter** ——
+  走 DSH 自己的「插入换行」代码路径，编辑器状态与撤销栈都一致（不是自己往 DOM 里塞 `<br>`）；
+- **Ctrl/Cmd+Enter**：阻止默认，直接点那颗「发送消息 / 排队发送 / 插话发送」按钮 —— 与手点同一条路径；
+- Shift+Enter（本来就换行）、Alt+Enter（宿主行为）原样保留。
+
+三条边界：
+
+1. **输入法**：`isComposing` 或 `keyCode === 229`（中文候选词确认那一下）一律放过；
+2. **候选弹窗**：`/ 指令`、`@ 文件` 展开时编辑器带 `aria-activedescendant`，回车是「选中」，此时不接管；
+3. **找不到发送按钮就不是会话输入框**（例如重命名输入框），原样不动。
+
+关掉这一行即回到 DSH 原生键位，不留残余。诊断在 `localStorage` 的 `dsh:send-keymap:diag`。
+
+同时把 README 里那条「工作步骤展示」的个人偏好提示删掉了 —— 那是用户的个人设置，与插件无关，不该出现在给下载者看的文档里。
+
+---
+
 ## 未发布
 
 - **Release 多挂一个补丁附件**：新增 `tools/make-patch-zip.mjs`，把桌面壳补丁打成

@@ -1,0 +1,29 @@
+{
+  "name": "dsh-ui-theme-azure-send-keymap",
+  "version": "3.12.0",
+  "license": "MIT",
+  "author": "zihe liu <poropie@foxmail.com> (https://github.com/buggist)",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/buggist/dsh-ui-theme-azure.git"
+  },
+  "homepage": "https://github.com/buggist/dsh-ui-theme-azure#readme",
+  "bugs": {
+    "url": "https://github.com/buggist/dsh-ui-theme-azure/issues"
+  },
+  "description": "非主题项 · 键位习惯：Enter 换行、Ctrl/Cmd+Enter 发送（把最容易误触的键交给最安全的动作）",
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./client": "./lib/client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./package.json": "./package.json"
+  },
+  "dsh": {
+    "manifestVersion": 1,
+    "client": {
+      "platform": "web"
+    }
+  }
+}

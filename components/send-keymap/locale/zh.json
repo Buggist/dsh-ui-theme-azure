@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "回车键位",
+    "description": "非主题项 · 键位习惯：Enter 换行、Ctrl/Cmd+Enter 发送。写长 prompt 时回车不再误发半截消息；Shift+Enter 仍然换行。"
+  }
+}

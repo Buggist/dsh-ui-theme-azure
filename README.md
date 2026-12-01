@@ -2,7 +2,7 @@
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
 [![DSH](https://img.shields.io/badge/DeepSeek%20Harness-0.2.0--rc.2-5b6ef5.svg)](https://github.com/deepseek-ai/deepseek-harness)
-[![Components](https://img.shields.io/badge/components-9%20switches-4176e6.svg)](./cordis.patch.yml)
+[![Components](https://img.shields.io/badge/components-10%20switches-4176e6.svg)](./cordis.patch.yml)
 
 > 作者本人：把两个月以来DSH使用中遇到的麻烦逐个解决掉，以插件的形式汇总发布。
 > 自用为主，长期更新。接下来请看首席程序员大肥鱼的介绍。
@@ -30,6 +30,7 @@
 | `dsh-ui-theme-azure-motion` | `ui-theme-azure-motion` | 显示修复 | 系统关掉「动画效果」时（`prefers-reduced-motion: reduce`），把「进行中」那个转圈重新挂上 |
 | `dsh-ui-theme-azure-file-drag` | `ui-theme-azure-file-drag` | 桌面增强 | 把交付文件拖出 DSH：落到文件夹即同名静默落盘，落到浏览器/播放器即用它打开（需一次性桌面壳补丁） |
 | `dsh-ui-theme-azure-session-delete` | `ui-theme-azure-session-delete` | 桌面增强 | 会话行里用红色垃圾桶取代「归档」：确认后先归档（行立刻消失、正在跑的工作先停），再把这个会话的日志目录从磁盘删掉（同一份桌面壳补丁） |
+| `dsh-ui-theme-azure-send-keymap` | `ui-theme-azure-send-keymap` | 键位习惯 | Enter 换行、Ctrl/Cmd+Enter 发送；Shift+Enter 仍然换行。写长 prompt 时回车不再误发半截消息 |
 
 九个组件彼此独立。主题三件套只写 CSS，关掉就完全回到 DSH 默认外观；六个非主题组件只依赖 DSH 的全局 `--dsw-*`
 设计令牌、稳定的类名后缀和桌面壳 preload 桥，不依赖任何主题组件。
@@ -114,12 +115,8 @@
    **不重启的最坏表现是「插件在跑、按钮和样式却不见了，也没有任何报错」**——这不是装坏了，重启即可；
 4. `file-drag` 和 `session-delete` 还要给桌面壳打一次补丁（Windows；用 Release 页的 patch.zip，
    或仓库里的脚本，见下）；
-5. 装好之后打开本组合包详情页，「包含的组件」里应该有九行、都在运行。已有旧版时会自动
+5. 装好之后打开本组合包详情页，「包含的组件」里应该有十行、都在运行。已有旧版时会自动
    「卸载旧版 → 装新版」，不用手动卸。
-
-> **小贴士：如果 AI 的过程行只剩一行、要手动点开才看得到细节**，那不是插件的问题，是 DSH 的设置
-> 「工作步骤展示」被重置成了桌面端默认值（标准）。去 **设置 → 通用设置 → 工作步骤展示 → 完全展开**
-> 就恢复成「一行行过程直接可见」；「详细」则是保留分组、但可以收起。
 
 ### 之后装别的插件包：拖进去就行
 

@@ -41,7 +41,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const project = path.resolve(here, "..");
 const version = process.argv[2];
 const destination = process.argv[3] ?? path.resolve(project, "..");
-const COMPONENTS = ["sidebar", "composer", "compact", "image-menu", "plugin-drop", "plugin-uninstall", "motion", "file-drag", "session-delete"];
+const COMPONENTS = ["sidebar", "composer", "compact", "image-menu", "plugin-drop", "plugin-uninstall", "motion", "file-drag", "session-delete", "send-keymap"];
 /** 直接调 npm-cli.js：npm.cmd 在别的 cwd 里会按相对路径找自己，不可靠。 */
 /**
  * npm CLI 的位置：优先用 `DSH_AZURE_NPM_CLI`，否则按运行本脚本那个 node 的同级目录找。
