@@ -4,6 +4,8 @@
 [![DSH](https://img.shields.io/badge/DeepSeek%20Harness-0.2.0--rc.2-5b6ef5.svg)](https://github.com/deepseek-ai/deepseek-harness)
 [![Components](https://img.shields.io/badge/components-8%20switches-4176e6.svg)](./cordis.patch.yml)
 
+作者本人：把两个月以来DSH使用中遇到的麻烦逐个解决掉，以插件的形式汇总发布。自用为主，长期更新。接下来请看首席程序员大肥鱼的介绍。
+
 给 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 桌面版准备的 azure 蓝 UI 组合包：
 三个主题组件，加上五个桌面增强与显示修复。
 
