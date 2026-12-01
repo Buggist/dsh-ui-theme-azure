@@ -21,7 +21,8 @@ echo  ==========================================================
 echo   DSH patch: apply ALL (drag-out + delete session)
 echo ==========================================================
 echo.
-echo   Quit DSH when asked; this window patches app.asar and reopens DSH.
+echo   Quit DSH yourself when prompted (this window NEVER kills DSH).
+echo   DSH is NOT reopened afterwards: open it yourself, or pass -Restart.
 echo   Both channels are applied and verified. On any failure it rolls back.
 echo.
 if not exist "%~dp0azure-patch.ps1" (

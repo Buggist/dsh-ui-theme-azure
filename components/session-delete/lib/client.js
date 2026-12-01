@@ -39,7 +39,7 @@ window.__ModuleLoader__.load({
 		const PLUGIN_ID = "dsh-ui-theme-azure-session-delete";
 
 		/** 诊断里记的版本号（tools/release.mjs 会跟着发版一起改）。 */
-		const VERSION = "3.11.6";
+		const VERSION = "3.11.7";
 
 		const STYLE_ID = "dsh-session-delete-style";
 		const BTN_ATTR = "data-dsh-session-delete";

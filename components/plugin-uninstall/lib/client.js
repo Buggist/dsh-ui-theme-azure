@@ -39,7 +39,7 @@ window.__ModuleLoader__.load({
 		const PLUGIN_ID = "dsh-ui-theme-azure-plugin-uninstall";
 
 		/** 诊断里记的版本号（tools/release.mjs 会跟着发版一起改）。 */
-		const VERSION = "3.11.6";
+		const VERSION = "3.11.7";
 
 		/** 承载原生按钮的容器（每个卡片一个）。 */
 		const SLOT_ATTR = "data-dsh-uninstall";

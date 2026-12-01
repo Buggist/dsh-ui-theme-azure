@@ -13,7 +13,9 @@
 	所以「关 DSH → 打补丁 → 重开 DSH」这几步不能靠 Agent，只能靠这个脚本。
 
 	安全约定：
-	  · 只在 DSH 完全退出后写 app.asar（文件被占用时会失败，脚本会等 / 提示）；
+	  · **本脚本从不结束进程**：检测到 DSH 在运行就请你从托盘退出，按回车它再复查一遍；
+	    没退干净就停下报错，绝不动 app.asar；
+	  · **也不替你启动 DSH**：打完只提示「可以打开了」，想自动开就加 -Restart；
 	  · 打完后**自检**：两个通道都得在。任一缺失就自动回滚，绝不把半成品留着让你重开；
 	  · 还原后**自检**：两个通道都不在、且文件哈希与备份一致；
 	  · 全程写日志 tools\azure-patch.log，出问题照着看。
@@ -22,29 +24,28 @@
 	Apply（打补丁）| Restore（还原）| Status（只看状态，不动文件）
 
 .PARAMETER DryRun
-	只做检查：找出 DSH、找出 node、报告状态，不关 DSH、不写文件。
+	只做检查：找出 DSH、找出 node、报告状态，不写任何文件。
 
-.PARAMETER Force
-	不等你手动退出，直接结束 DSH 进程。
+.PARAMETER Restart
+	打/还原完成后顺便替你启动 DSH。默认**不启动**（打开 DSH 是用户的节奏）。
 
 .PARAMETER NoPause
 	跑完不挂「按任意键」（脚本化调用）。
 
 .PARAMETER InstallDir
-	手动指定 DSH 安装目录（默认自动探测：运行中的进程 → 缓存 → 常见路径）。
+	手动指定 DSH 安装目录（默认自动探测：环境变量 → 缓存 → 运行中的进程 → 注册表 → 常见路径）。
 #>
 [CmdletBinding()]
 param(
 	[ValidateSet('Apply', 'Restore', 'Status')]
 	[string]$Action = 'Status',
 	[switch]$DryRun,
-	[switch]$Force,
+	# 完成后顺便启动 DSH；默认不启动，打开 DSH 由用户决定
+	[switch]$Restart,
 	[switch]$NoPause,
 	[string]$InstallDir,
-	# 测试用：换一个进程名（指向副本时不会误杀真正的 DSH）
-	[string]$ProcessName = 'DeepSeek Harness',
-	# 测试用：不自动重开 DSH（指向副本时没有意义）
-	[switch]$NoRestart
+	# 测试用：换一个进程名（指向副本时不会碰到真正的 DSH）
+	[string]$ProcessName = 'DeepSeek Harness'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -194,31 +195,33 @@ process.exit(drag && sdel ? 0 : 1);
 	return @{ Ok = ($code -eq 0); Text = ($out | Out-String).Trim() }
 }
 
-function Stop-Dsh([switch]$SkipWait) {
+# 等用户自己把 DSH 关掉。**这里绝不结束进程**：强杀可能丢掉正在跑的工作或没保存的草稿，
+# 而「打开 / 关闭 DSH」对用户来说是很平常的动作，交给用户比替用户决定更安全。
+function Wait-DshClosed {
 	$procs = Get-DshProcesses
 	if ($procs.Count -eq 0) { Say 'DSH 当前没在运行。'; return }
 	Say ("DSH 正在运行（{0} 个进程）。" -f $procs.Count)
-	if (-not $SkipWait) {
-		Say ''
-		Say '请现在从**托盘菜单「退出」**把 DSH 完全关掉（只关窗口不算）。'
-		Say '本脚本最多等 90 秒；等不到会强制结束进程。'
-		$deadline = (Get-Date).AddSeconds(90)
-		while ((Get-Date) -lt $deadline) {
-			if ((Get-DshProcesses).Count -eq 0) { break }
-			Start-Sleep -Milliseconds 700
-		}
+	Say ''
+	Say '请现在从**托盘菜单「退出」**把 DSH 完全关掉（只关窗口不算），关好之后回到这个窗口按回车。'
+	Say '本脚本**不会**替你结束 DSH；想放弃就按 Ctrl+C。'
+	try {
+		$null = Read-Host '关掉 DSH 后按回车继续'
+	} catch {
+		throw '拿不到键盘输入（脚本被重定向了？）。请先把 DSH 完全退出，再重跑本脚本。'
 	}
+	Start-Sleep -Milliseconds 400
 	if ((Get-DshProcesses).Count -gt 0) {
-		Say '仍在运行，强制结束 DSH 进程…'
-		Stop-Process -Name $ProcessName -Force -ErrorAction SilentlyContinue
-		Start-Sleep -Seconds 3
+		throw 'DSH 还在运行，什么都没改。请确认是从**托盘菜单「退出」**（不是只关窗口），然后再跑一次。'
 	}
-	if ((Get-DshProcesses).Count -gt 0) { throw 'DSH 还没退出，什么都没改。请手动退出后重跑。' }
 	Say 'DSH 已完全退出。'
 }
 
-function Start-Dsh([string]$dir) {
-	if ($NoRestart) { Say '（-NoRestart：跳过自动重开，用于测试）'; return }
+function Start-Dsh([string]$dir, [string]$done = '补丁已就绪') {
+	if (-not $Restart) {
+		Say ''
+		Say ("{0}。现在可以自己打开 DSH 了（脚本不会替你启动；下次想自动开就加 -Restart）。" -f $done)
+		return
+	}
 	$exe = Join-Path $dir 'DeepSeek Harness.exe'
 	if (-not (Test-Path $exe)) {
 		$exe = (Get-ChildItem $dir -Filter '*.exe' | Where-Object { $_.Name -notlike 'Uninstall*' } | Select-Object -First 1 -ExpandProperty FullName)
@@ -259,47 +262,49 @@ try {
 	}
 
 	if ($Action -eq 'Apply') {
-		if ($before.Ok) { Say '两个通道都已存在，无需再打。'; }
-		else {
-			Stop-Dsh -SkipWait:$Force
-			Say ''
-			Say '-- 打补丁 --'
-			$env:DSH_ASAR = $asar
-			& $node (Join-Path $tools 'patch-desktop.mjs') apply 2>&1 | ForEach-Object { Say $_ }
-			$applyCode = $LASTEXITCODE
-			Say "apply 退出码：$applyCode"
-			$after = Test-Channels $asar
-			Say "打完之后：$($after.Text)"
-			if ($applyCode -ne 0 -or -not $after.Ok) {
-				Say '自检没过：不是两个通道都在。自动回滚，别把半成品留着。'
-				& $node (Join-Path $tools 'patch-desktop.mjs') restore 2>&1 | ForEach-Object { Say $_ }
-				throw '补丁没打成功，已回滚到备份。把 tools\azure-patch.log 发我看看。'
-			}
-			Say '自检通过：两条通道都在。'
+		if ($before.Ok) {
+			Say '两个通道都已存在，无需再打（没有改动，DSH 不用重开）。'
+			return
 		}
-		Start-Dsh $dir
+		Wait-DshClosed
+		Say ''
+		Say '-- 打补丁 --'
+		$env:DSH_ASAR = $asar
+		& $node (Join-Path $tools 'patch-desktop.mjs') apply 2>&1 | ForEach-Object { Say $_ }
+		$applyCode = $LASTEXITCODE
+		Say "apply 退出码：$applyCode"
+		$after = Test-Channels $asar
+		Say "打完之后：$($after.Text)"
+		if ($applyCode -ne 0 -or -not $after.Ok) {
+			Say '自检没过：不是两个通道都在。自动回滚，别把半成品留着。'
+			& $node (Join-Path $tools 'patch-desktop.mjs') restore 2>&1 | ForEach-Object { Say $_ }
+			throw '补丁没打成功，已回滚到备份。把 tools\azure-patch.log 发我看看。'
+		}
+		Say '自检通过：两条通道都在。'
+		Start-Dsh $dir '补丁已就绪'
 		return
 	}
 
 	if ($Action -eq 'Restore') {
 		if (-not (Test-Path $backup)) { throw "没有备份文件，无法还原：$backup" }
-		if (-not $before.Ok) { Say '当前本来就没有补丁，无需还原。' }
-		else {
-			Stop-Dsh -SkipWait:$Force
-			Say ''
-			Say '-- 还原 --'
-			$env:DSH_ASAR = $asar
-			& $node (Join-Path $tools 'patch-desktop.mjs') restore 2>&1 | ForEach-Object { Say $_ }
-			Say "restore 退出码：$LASTEXITCODE"
-			$after = Test-Channels $asar
-			Say "还原之后：$($after.Text)"
-			if ($after.Ok) { throw '还原后自检发现补丁还在，请手动检查。' }
-			$h1 = (Get-FileHash $asar -Algorithm SHA256).Hash
-			$h2 = (Get-FileHash $backup -Algorithm SHA256).Hash
-			if ($h1 -ne $h2) { throw "还原后哈希与备份不一致：`n  asar=$h1`n  备份=$h2" }
-			Say '自检通过：补丁已清除，且 asar 与备份逐字节一致。'
+		if (-not $before.Ok) {
+			Say '当前本来就没有补丁，无需还原（没有改动，DSH 不用重开）。'
+			return
 		}
-		Start-Dsh $dir
+		Wait-DshClosed
+		Say ''
+		Say '-- 还原 --'
+		$env:DSH_ASAR = $asar
+		& $node (Join-Path $tools 'patch-desktop.mjs') restore 2>&1 | ForEach-Object { Say $_ }
+		Say "restore 退出码：$LASTEXITCODE"
+		$after = Test-Channels $asar
+		Say "还原之后：$($after.Text)"
+		if ($after.Ok) { throw '还原后自检发现补丁还在，请手动检查。' }
+		$h1 = (Get-FileHash $asar -Algorithm SHA256).Hash
+		$h2 = (Get-FileHash $backup -Algorithm SHA256).Hash
+		if ($h1 -ne $h2) { throw "还原后哈希与备份不一致：`n  asar=$h1`n  备份=$h2" }
+		Say '自检通过：补丁已清除，且 asar 与备份逐字节一致。'
+		Start-Dsh $dir '已还原成原版'
 	}
 } catch {
 	Say "出错了：$($_.Exception.Message)"

@@ -21,7 +21,8 @@ echo  ==========================================================
 echo   DSH patch: remove ALL (restore original app.asar)
 echo ==========================================================
 echo.
-echo   Quit DSH when asked; this window restores app.asar from the backup and reopens DSH.
+echo   Quit DSH yourself when prompted (this window NEVER kills DSH).
+echo   DSH is NOT reopened afterwards: open it yourself, or pass -Restart.
 echo   Verifies the file is byte-identical to the backup.
 echo.
 if not exist "%~dp0azure-patch.ps1" (
