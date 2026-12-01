@@ -88,3 +88,32 @@ git push
 ```
 
 两边各自维护提交历史，不做双向同步——工作树是唯一真源，改动不会丢。
+
+## 6. 网络：`git push` 报 `Recv failure: Connection was reset`
+
+**现象**：`git push` / `git ls-remote` 直接报 `Recv failure: Connection was reset` 或 `Failed to connect to github.com port 443`，
+而 `Invoke-WebRequest https://api.github.com/...` 却正常。原因是**浏览器/系统走了代理（WinINET 设置），git 不走**，
+直连 github.com 在这类网络下被重置。
+
+**做法**（端口按本机代理实际值，常见 7890 / 7892）：
+
+```powershell
+git -c http.proxy=http://127.0.0.1:7892 -c http.version=HTTP/1.1 push origin main
+```
+
+查本机代理端口：
+
+```powershell
+(Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings').ProxyServer
+```
+
+**推之前先 fetch**：作者可能在网页上改过 README，直接 push 会被拒（`fetch first`）。
+不要 `push --force`（会冲掉对方那次提交），按下面的顺序来：
+
+```powershell
+git -c http.proxy=... fetch origin main
+git rebase FETCH_HEAD          # README 冲突时保住本地版本，网页那次改动通常已经在本地合并过
+git -c http.proxy=... push origin main
+```
+
+`fetch first` 是常态而非异常：网页改文档是允许的，本地提交先 rebase 再推，两边内容都不丢。
