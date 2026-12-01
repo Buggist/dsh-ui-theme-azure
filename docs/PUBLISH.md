@@ -39,16 +39,39 @@ git grep -n -E 'Administrator|杂项任务' ':!docs/PUBLISH.md'   # 应当没有
 `Administrator` 是 Windows 默认管理员账户名、后面只是仓库自身路径，没有隐私内容，所以保留；
 但**会话侧栏**（真实会话标题）和录进画面的其它窗口都裁掉了。改裁剪参数后要重新逐帧核对。
 
-## 4. 可选
+## 4. 发版动作
 
-- **打 tag**：`git tag v3.10.2 && git push --tags`
-- **发 npm**（拿到账号后）：`npm login` → `node tools\publish.mjs --dry-run` → `node tools\publish.mjs`
-  （只发一个包，组件已装在产物的 `node_modules/` 里）
-- **GitHub Release**：把 `..\dsh-ui-theme-azure-3.10.2.tgz` 传上去做成附件。这个 tgz 是**自包含**的，
-  下载后**把它的完整路径粘进【添加插件】**就能装，是给「不想碰命令行」的人最快的一条路。
-  注意别写成「拖进去就能装」——拖入是本包提供的功能，第一次装还不存在（`ui-plugin-manager` 原版只收
-  包名 / Git 地址 / 压缩包路径 / 本地绝对路径）；另外 `file-drag` 需要仓库里的 `tools/patch-desktop.mjs` 打补丁，
-  只装 tgz 的人拿不到那八个组件之外的这一步。
+### 打 tag 并推
+
+```powershell
+git tag -a v3.10.2 -m '3.10.2'
+git push --tags
+```
+
+### 发 GitHub Release
+
+说明写进 `docs/releases/<版本>.md`，和代码一起提交，然后：
+
+```powershell
+$env:GITHUB_TOKEN = 'ghp_...'          # 需要 repo + workflow；不想用环境变量就加 --token-file <文件>
+node tools\make-release.mjs --title '3.10.2 · azure 蔚蓝 UI 组合包（八个组件，八个开关）'
+```
+
+脚本会建/更新 Release 并上传 `..\dsh-ui-theme-azure-<版本>.tgz`；可重复执行（同名附件先删后传）。
+先 `--dry-run` 看解析出来的仓库 / tag / 说明 / 附件对不对。**附件必须是 `release.mjs` 装配出的自包含 tgz**，
+不是 `dists/` 里的组件包。
+
+说明里有两件事必须写清，别为了好看含糊掉：
+
+- 这个 tgz 是**自包含**的，下载后**把它的完整路径粘进【添加插件】**就能装 —— 但**别写成「拖进去就能装」**：
+  拖入是本包提供的功能，第一次装还不存在（`ui-plugin-manager` 原版只收包名 / Git 地址 / 压缩包路径 / 本地绝对路径）；
+- `file-drag` 需要仓库里的 `tools/patch-desktop.mjs` 打一次桌面壳补丁，**只装 tgz 的人拿不到这一步**。
+
+### 发 npm（拿到账号后）
+
+`npm login` → `node tools\publish.mjs --dry-run` → `node tools\publish.mjs`
+（只发一个包，组件已装在产物的 `node_modules/` 里）。注意 `npm pack` 会把当时的 `README.md` 打进包里，
+所以改完文档再发；`dists/` 若长期没重打，先跑一次 `node tools\release.mjs <版本>` 让包内文档与外层一致。
 
 ## 5. 之后的开发节奏
 
