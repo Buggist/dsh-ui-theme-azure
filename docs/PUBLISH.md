@@ -93,18 +93,25 @@ git push --tags
 
 ```powershell
 $env:GITHUB_TOKEN = 'ghp_...'          # 需要 repo + workflow；不想用环境变量就加 --token-file <文件>
-node tools\make-release.mjs --title '3.10.2 · azure 蔚蓝 UI 组合包（八个组件，八个开关）'
+node tools\make-release.mjs --title '3.11.8 · azure 蔚蓝组合包（九个开关，会话可删）'
 ```
 
-脚本会建/更新 Release 并上传 `..\dsh-ui-theme-azure-<版本>.tgz`；可重复执行（同名附件先删后传）。
-先 `--dry-run` 看解析出来的仓库 / tag / 说明 / 附件对不对。**附件必须是 `release.mjs` 装配出的自包含 tgz**，
-不是 `dists/` 里的组件包。
+脚本会建/更新 Release，并上传**两个附件**（可重复执行，同名附件先删后传）：
+
+| 附件 | 来源 | 给谁 |
+|---|---|---|
+| `dsh-ui-theme-azure-<版本>.tgz` | `tools/release.mjs` 装配的自包含包 | 插件本体，必装 |
+| `dsh-ui-theme-azure-<版本>-patch.zip` | `tools/make-patch-zip.mjs` 现打（`tools/` 五个文件 + `使用补丁.txt`） | 桌面壳补丁，给「拖出文件 / 删会话」用，**不 clone 仓库也能打** |
+
+先 `--dry-run` 看解析出来的仓库 / tag / 说明 / 两个附件对不对。**tgz 必须是 `release.mjs` 装配出的自包含包**，
+不是 `dists/` 里的组件包；**patch.zip 必须重新生成**（它嵌了版本号和当时的脚本内容），不要手拼。
 
 说明里有两件事必须写清，别为了好看含糊掉：
 
 - 这个 tgz 是**自包含**的，下载后**把它的完整路径粘进【添加插件】**就能装 —— 但**别写成「拖进去就能装」**：
   拖入是本包提供的功能，第一次装还不存在（`ui-plugin-manager` 原版只收包名 / Git 地址 / 压缩包路径 / 本地绝对路径）；
-- `file-drag` 需要仓库里的 `tools/patch-desktop.mjs` 打一次桌面壳补丁，**只装 tgz 的人拿不到这一步**。
+- **两个附件是两件事**：tgz 是插件本体，patch.zip 是可选补丁。用户很容易以为「要装两个插件」，
+  说明里要直说 patch.zip 不用拖进插件管理器。
 
 ### 发 npm（拿到账号后）
 

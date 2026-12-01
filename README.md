@@ -100,17 +100,20 @@
 「拖进来就装」是这个组合包装好**之后**才有的便利。所以第一次请走粘贴：
 
 1. 从 [Releases](https://github.com/buggist/dsh-ui-theme-azure/releases) 下载 `dsh-ui-theme-azure-<版本>.tgz`；
+   （同一页还挂着一个 `...-patch.zip`，那是**可选的桌面壳补丁**，装完插件再解压跑它，见下一节；
+   它**不是**第二个插件，不要拖进插件管理器。）
 2. 打开【插件】→【添加插件】，把 **tgz 的完整路径**粘进输入框：
 
    ```
-   C:\Users\you\Downloads\dsh-ui-theme-azure-3.11.3.tgz
+   C:\Users\you\Downloads\dsh-ui-theme-azure-3.11.8.tgz
    ```
 
    这是**文件**路径，不要加 `file:` 前缀（`file:` 只在「装一个目录」时才需要，见下一节）；
 3. 点「安装」；**首次安装**要完全退出 DSH 再重新打开——新增的 Loader 行、以及客户端模块的解析位置，只有重启才会重扫。
    **只更新已装过的同名包**时 DSH 会热重载客户端模块，通常装完当场生效（3.11.3 更新垃圾桶时实测如此），但重启总归最稳。
    **不重启的最坏表现是「插件在跑、按钮和样式却不见了，也没有任何报错」**——这不是装坏了，重启即可；
-4. `file-drag` 和 `session-delete` 还要给桌面壳打一次补丁（Windows，需要仓库里的脚本，见下）；
+4. `file-drag` 和 `session-delete` 还要给桌面壳打一次补丁（Windows；用 Release 页的 patch.zip，
+   或仓库里的脚本，见下）；
 5. 装好之后打开本组合包详情页，「包含的组件」里应该有九行、都在运行。已有旧版时会自动
    「卸载旧版 → 装新版」，不用手动卸。
 
@@ -120,6 +123,14 @@
 窗口任意位置都收 `.tgz` / `.tar.gz` 拖入：松手把路径填好、「安装」按钮同时亮起。上面动图里演示的就是这一步。
 
 ### 桌面壳补丁（`file-drag` 需要）
+
+两种拿法，**用哪个都行**：
+
+**A. 不装 git（推荐给只下安装包的人）**：从 [Releases](https://github.com/buggist/dsh-ui-theme-azure/releases)
+下载同版本的 `dsh-ui-theme-azure-<版本>-patch.zip` → 解压 → **DSH 完全退出**后双击
+`tools\patch-all.bat`。里面还有一份 `使用补丁.txt`。
+
+**B. 跟着仓库走**：
 
 ```powershell
 git clone https://github.com/buggist/dsh-ui-theme-azure.git

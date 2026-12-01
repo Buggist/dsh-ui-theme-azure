@@ -19,6 +19,7 @@
  */
 import fs from "node:fs";
 import path from "node:path";
+import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 const project = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -33,6 +34,8 @@ function parseArgs(argv) {
     if (name === "dry-run") { out.dryRun = true; continue; }
     const value = argv[i + 1];
     if (value === undefined) throw new Error(`参数 ${key} 缺少取值`);
+    // --asset 可以给多次：一个 release 挂多个附件（插件 tgz + 补丁 zip）
+    if (name === "asset") { out.asset = [...(out.asset ?? []), value]; continue; }
     out[name] = value;
     i += 1;
   }
@@ -53,13 +56,33 @@ const repo = args.repo ?? (() => {
 const tag = args.tag ?? `v${version}`;
 const title = args.title ?? version;
 const bodyPath = path.resolve(project, args.body ?? path.join("docs", "releases", `${version}.md`));
-const assetPath = path.resolve(project, args.asset ?? path.join("..", `dsh-ui-theme-azure-${version}.tgz`));
 
-for (const [label, file] of [["说明文件", bodyPath], ["附件", assetPath]]) {
-  if (!fs.existsSync(file)) {
-    console.error(`✘ 找不到${label}：${file}`);
-    process.exit(2);
-  }
+/**
+ * 附件：默认两个 —— 插件本体 tgz + 桌面壳补丁 zip。
+ *
+ * 为什么要挂补丁 zip：`file-drag`（拖出文件）和 `session-delete`（删会话）靠 `tools/` 里的脚本把桥打进
+ * `app.asar`；只下 tgz 的人不 clone 仓库就拿不到这两个功能。挂一个几十 KB 的 zip，用户解压双击即用。
+ */
+const tgzPath = path.resolve(project, path.join("..", `dsh-ui-theme-azure-${version}.tgz`));
+const patchZipPath = path.resolve(project, path.join("..", `dsh-ui-theme-azure-${version}-patch.zip`));
+const assetPaths = args.asset !== undefined && args.asset.length > 0
+	? args.asset.map((file) => path.resolve(project, file))
+	: [tgzPath, patchZipPath];
+
+if (args.asset === undefined && args.dryRun !== true && !fs.existsSync(patchZipPath)) {
+	console.log("补丁 zip 还没有，先生成一次");
+	execFileSync(process.execPath, [path.join(project, "tools", "make-patch-zip.mjs")], { stdio: "inherit" });
+}
+
+for (const file of assetPaths) {
+	if (!fs.existsSync(file)) {
+		console.error(`✘ 找不到附件：${file}`);
+		process.exit(2);
+	}
+}
+if (!fs.existsSync(bodyPath)) {
+	console.error(`✘ 找不到说明文件：${bodyPath}`);
+	process.exit(2);
 }
 
 let token = process.env.GITHUB_TOKEN;
@@ -73,7 +96,7 @@ if (args.dryRun === true) {
   console.log(`  tag       ${tag}`);
   console.log(`  标题      ${title}`);
   console.log(`  说明      ${path.relative(project, bodyPath)}`);
-  console.log(`  附件      ${path.relative(project, assetPath)}`);
+  for (const file of assetPaths) console.log(`  附件      ${path.relative(project, file)}（${fs.statSync(file).size} B）`);
   console.log(`  token     ${token === undefined || token.trim() === "" ? "（未提供，真跑会报错）" : "已找到"}`);
   console.log(`  草稿      ${args.draft === true}`);
   process.exit(0);
@@ -99,12 +122,10 @@ async function call(url, init, label) {
 }
 
 const body = fs.readFileSync(bodyPath, "utf8");
-const name = path.basename(assetPath);
-const data = fs.readFileSync(assetPath);
 
 console.log(`仓库 ${repo} · tag ${tag} · ${version}`);
 console.log(`说明 ${path.relative(project, bodyPath)}（${body.length} 字）`);
-console.log(`附件 ${name}（${(data.length / 1024).toFixed(1)} KB）`);
+for (const file of assetPaths) console.log(`附件 ${path.basename(file)}（${(fs.statSync(file).size / 1024).toFixed(1)} KB）`);
 
 const list = await call(`https://api.github.com/repos/${repo}/releases?per_page=50`, { headers: H }, "列 Release");
 let release = list.find(item => item.tag_name === tag);
@@ -135,23 +156,25 @@ if (release !== undefined) {
 
 console.log(`→ ${release.html_url}`);
 
-const old = (release.assets ?? []).find(asset => asset.name === name);
-if (old !== undefined) {
-  await call(`https://api.github.com/repos/${repo}/releases/assets/${old.id}`, { method: "DELETE", headers: H }, "删除同名旧附件");
-  console.log(`已删除同名旧附件（id=${old.id}）`);
+for (const file of assetPaths) {
+  const name = path.basename(file);
+  const data = fs.readFileSync(file);
+  const old = (release.assets ?? []).find(asset => asset.name === name);
+  if (old !== undefined) {
+    await call(`https://api.github.com/repos/${repo}/releases/assets/${old.id}`, { method: "DELETE", headers: H }, "删除同名旧附件");
+    console.log(`已删除同名旧附件 ${name}（id=${old.id}）`);
+  }
+  const asset = await call(
+    `https://uploads.github.com/repos/${repo}/releases/${release.id}/assets?name=${encodeURIComponent(name)}`,
+    {
+      method: "POST",
+      headers: { ...H, "content-type": "application/octet-stream", "content-length": String(data.length) },
+      body: data,
+    },
+    "上传附件",
+  );
+  console.log(`附件已上传：${asset.name} ${asset.size} B`);
+  console.log(`  ${asset.browser_download_url}`);
+  if (asset.digest) console.log(`  digest ${asset.digest}`);
 }
-
-const asset = await call(
-  `https://uploads.github.com/repos/${repo}/releases/${release.id}/assets?name=${encodeURIComponent(name)}`,
-  {
-    method: "POST",
-    headers: { ...H, "content-type": "application/octet-stream", "content-length": String(data.length) },
-    body: data,
-  },
-  "上传附件",
-);
-
-console.log(`附件已上传：${asset.name} ${asset.size} B`);
-console.log(`  ${asset.browser_download_url}`);
-if (asset.digest) console.log(`  digest ${asset.digest}`);
-console.log("\n提醒：只装 tgz 的人拿不到 tools/patch-desktop.mjs（file-drag 需要它），说明里要写清楚。");
+console.log("\n提醒：说明里要写清「tgz 是插件本体、patch.zip 是可选补丁」，别让用户以为要装两个插件。");

@@ -15,6 +15,11 @@
 
 ## 未发布
 
+- **Release 多挂一个补丁附件**：新增 `tools/make-patch-zip.mjs`，把桌面壳补丁打成
+  `dsh-ui-theme-azure-<版本>-patch.zip`（`tools/` 五个文件 + `使用补丁.txt`，约 45 KB）；
+  `tools/make-release.mjs` 现在支持多附件（`--asset` 可重复），默认一次上传 tgz + patch.zip。
+  这样**不 clone 仓库的人也能用上「拖出文件」「删会话」**——之前这两个功能只在仓库里，下载安装包的人拿不到。
+  已把该附件补传到 `v3.11.8`。
 - 发版制度落地：新增 `docs/PUBLISH.md` 第 4 节「发版闸门」（版本号语义、release 条件、发多了怎么收），
   本文件新增 `## 未发布` 段落；同时收敛了 2026-12-02 一天内发出的 5 个 `3.11.x` Release ——
   删掉 `v3.11.2 / v3.11.5 / v3.11.6 / v3.11.7` 四条 release 条目（**tag 全部保留**），
