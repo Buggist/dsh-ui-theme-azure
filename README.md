@@ -7,8 +7,8 @@
 > 作者本人：把两个月以来DSH使用中遇到的麻烦逐个解决掉，以插件的形式汇总发布。
 > 自用为主，长期更新。接下来请看首席程序员大肥鱼的介绍。
 
-> 作者本人：把两个月以来DSH使用中遇到的麻烦逐个解决掉，以插件的形式汇总发布。
-> 自用为主，长期更新。接下来请看首席程序员大肥鱼的介绍。
+> 开发说明：这个包的代码、测试与文档由 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 内的 AI Agent 在作者主导下完成——
+> 需求与取舍由作者拍板，每项改动都由作者在真机上验收。写在这里是说明工作方式，不是署名。
 
 给 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 桌面版准备的 azure 蓝 UI 组合包：
 三个主题组件，加上六个桌面增强与显示修复。
