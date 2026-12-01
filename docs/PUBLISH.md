@@ -39,7 +39,46 @@ git grep -n -E 'Administrator|杂项任务' ':!docs/PUBLISH.md'   # 应当没有
 `Administrator` 是 Windows 默认管理员账户名、后面只是仓库自身路径，没有隐私内容，所以保留；
 但**会话侧栏**（真实会话标题）和录进画面的其它窗口都裁掉了。改裁剪参数后要重新逐帧核对。
 
-## 4. 发版动作
+## 4. 发版闸门（先读这一节）
+
+**Release 页是给用户的行动清单，不是提交日志。** 每多一条，用户就要多判断一次「我要不要更新」；
+当里面出现「只改了个脚本提示」，这条信号就贬值了，之后真正重要的版本也会被滑过去。
+
+### 4.1 什么时候 bump 版本号
+
+| 位 | 什么变化才配动它 | 例子 |
+|---|---|---|
+| PATCH | **用户可见**的缺陷修复 | 按钮不出现、删除报错、启动崩溃 |
+| MINOR | 向下兼容的新能力 | 新增一个组件 / 一个新的用户可见交互 |
+| MAJOR | 不兼容改动 | 提高最低 DSH 版本、改了配置格式 |
+
+`tools/`、CI、文档、测试、发版脚本的改动 → **不 bump、不发版**，只提交 + 记进 CHANGELOG 的 `## 未发布`。
+
+### 4.2 什么时候建 GitHub Release
+
+只有三种情况：
+
+1. **新功能**（MINOR）——到里程碑就发；
+2. **用户可见的 bug 修完**（PATCH）——但**攒批**：一次发布里放多条修复，不一条一发；
+3. **安全 / 数据丢失** ——立即、单独发；这是唯一「不等」的例外。
+
+一条判据：**release notes 里写不出「用户需要做什么」（更新 / 重打补丁 / 无需动作），这版就不该发。**
+
+### 4.3 反面教材（2026-12-02）
+
+一天内连发了 `3.11.2 / 3.11.5 / 3.11.6 / 3.11.7 / 3.11.8` 五个 Release，其中 **4 个对插件本体没有任何改动**
+（只改补丁脚本 / 显示），而且其中 3 个是在修**自己刚引入的**问题。已被收敛：删掉 4 条 release 条目
+（**tag 全部保留**），只留 `v3.10.2`（基线）与 `v3.11.8`（累计更新）。
+
+> 教训一句话：**「提交完成」不等于「值得发布」。** 发版前先问「用户在什么场景会需要知道这一版」。
+
+### 4.4 已经发多了怎么收
+
+- 删 **release 条目**（`DELETE /repos/{owner}/{repo}/releases/{id}`），**不要删 tag** —— tag 是追溯用的；
+- 把最新那条 release 的说明改写成「自上一个里程碑以来的累计更新」；
+- 中间版本的 `docs/releases/<版本>.md` 保留，文件头注明「没有单独发 Release」。
+
+## 5. 发版动作
 
 ### 打 tag 并推
 
@@ -73,7 +112,7 @@ node tools\make-release.mjs --title '3.10.2 · azure 蔚蓝 UI 组合包（八�
 （只发一个包，组件已装在产物的 `node_modules/` 里）。注意 `npm pack` 会把当时的 `README.md` 打进包里，
 所以改完文档再发；`dists/` 若长期没重打，先跑一次 `node tools\release.mjs <版本>` 让包内文档与外层一致。
 
-## 5. 之后的开发节奏
+## 6. 之后的开发节奏
 
 fossil 仍是这个仓库的开发主线（提交历史、`fossil ui`、`fossil timeline`），git 只作为对外镜像：
 
@@ -89,7 +128,7 @@ git push
 
 两边各自维护提交历史，不做双向同步——工作树是唯一真源，改动不会丢。
 
-## 6. 网络：`git push` 报 `Recv failure: Connection was reset`
+## 7. 网络：`git push` 报 `Recv failure: Connection was reset`
 
 **现象**：`git push` / `git ls-remote` 直接报 `Recv failure: Connection was reset` 或 `Failed to connect to github.com port 443`，
 而 `Invoke-WebRequest https://api.github.com/...` 却正常。原因是**浏览器/系统走了代理（WinINET 设置），git 不走**，
