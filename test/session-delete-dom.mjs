@@ -171,6 +171,25 @@ function run({ hasBridge, rows }) {
 	check("没有桥：归档按钮保持可见（不能白丢一个功能）", archive !== undefined && archive.style.display !== "none");
 }
 
+/* 热更新：旧实例留下的按钮绑着旧闭包，必须拆掉重装（3.11.3 的「回车仍取消」就是这个） */
+{
+	const rows = makeRow("session-44444444-4444-4444-4444-444444444444", true);
+	const archive = rows.actions.children.find((node) => node.getAttribute("aria-label") === "归档会话");
+	const stale = new FakeElement("button");
+	stale.setAttribute("data-dsh-session-delete", "session-44444444-4444-4444-4444-444444444444");
+	stale.setAttribute("aria-label", "删除会话");
+	rows.actions.insertBefore(stale, archive);
+	archive.style.display = "none";
+
+	run({ hasBridge: true, rows: [rows] });
+	const trash = rows.actions.children.filter((node) => node.attrs.has("data-dsh-session-delete"));
+	check("热更新：旧按钮被拆掉，行里只剩一枚垃圾桶", trash.length === 1, `剩 ${trash.length} 枚`);
+	check("热更新：重装的是新元素（旧闭包不再被点到）", trash[0] !== stale);
+	check("热更新：新垃圾桶仍排在归档前面",
+		trash[0] !== undefined && rows.actions.children.indexOf(trash[0]) < rows.actions.children.indexOf(archive));
+	check("热更新：归档仍处于替换状态（不会露出两颗按钮）", archive.style.display === "none");
+}
+
 if (failed > 0) {
 	console.error(`\n${failed} 项失败`);
 	process.exit(1);

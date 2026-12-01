@@ -39,7 +39,7 @@ window.__ModuleLoader__.load({
 		const PLUGIN_ID = "dsh-ui-theme-azure-session-delete";
 
 		/** 诊断里记的版本号（tools/release.mjs 会跟着发版一起改）。 */
-		const VERSION = "3.11.3";
+		const VERSION = "3.11.4";
 
 		const STYLE_ID = "dsh-session-delete-style";
 		const BTN_ATTR = "data-dsh-session-delete";
@@ -231,8 +231,8 @@ html[data-theme="dark"] [${BTN_ATTR}], [data-theme="dark"] [${BTN_ATTR}] { color
 		 *
 		 * 抽成独立函数是为了能在 node 里直接测（`test/session-delete-keys.mjs`），不需要 React。
 		 */
-		function wireKeys(target, handlers) {
-			const onKeyDown = (event) => {
+		function makeKeyHandler(handlers) {
+			return (event) => {
 				const key = event.key;
 				if (key === "Escape") {
 					event.preventDefault();
@@ -250,6 +250,11 @@ html[data-theme="dark"] [${BTN_ATTR}], [data-theme="dark"] [${BTN_ATTR}] { color
 				event.stopPropagation();
 				handlers.confirm();
 			};
+		}
+
+		/** 把键位挂到任意 event target 上（window），返回摘除函数。 */
+		function wireKeys(target, handlers) {
+			const onKeyDown = makeKeyHandler(handlers);
 			target.addEventListener("keydown", onKeyDown, true);
 			return () => target.removeEventListener("keydown", onKeyDown, true);
 		}
@@ -289,11 +294,21 @@ html[data-theme="dark"] [${BTN_ATTR}], [data-theme="dark"] [${BTN_ATTR}] { color
 			const Form = () => {
 				const [busy, setBusy] = React.useState(false);
 				const [error, setError] = React.useState(null);
+				/**
+				 * 「这一轮删除已经开始」的同步闸门。
+				 *
+				 * 为什么不用 busy：`setBusy(true)` 要等下一次渲染才生效，而同一个回车可能被
+				 * 两条路径同时接住（window 捕获监听 + Modal 的 onKeyDownCapture），
+				 * 也可以被「按住回车反复触发」重复触发。用 ref 才是同帧内可靠的去重。
+				 */
+				const started = React.useRef(false);
 				const close = () => {
 					if (busy) return;
 					destroy();
 				};
 				const confirm = () => {
+					if (started.current) return;
+					started.current = true;
 					setBusy(true);
 					setError(null);
 					(async () => {
@@ -301,6 +316,7 @@ html[data-theme="dark"] [${BTN_ATTR}], [data-theme="dark"] [${BTN_ATTR}] { color
 						try {
 							archived = await archiveSession(sessionId);
 						} catch (reason) {
+							started.current = false;
 							setBusy(false);
 							setError(`归档失败：${String((reason && reason.message) || reason)}`);
 							recordDiag({ event: "archive-rejected", sessionId, message: String((reason && reason.message) || reason) });
@@ -315,12 +331,14 @@ html[data-theme="dark"] [${BTN_ATTR}], [data-theme="dark"] [${BTN_ATTR}] { color
 								recordDiag({ event: "deleted", sessionId, removed: result.ok, archived });
 								return;
 							}
+							started.current = false;
 							setBusy(false);
 							const why = result?.err !== undefined && result.err !== "" ? String(result.err) : "没找到这个会话的日志目录";
 							setError(why);
 							showToast(archived ? `${HINT_ARCHIVED_ONLY}：${why}` : why, { error: true });
 							recordDiag({ event: "delete-failed", sessionId, why, archived });
 						} catch (reason) {
+							started.current = false;
 							setBusy(false);
 							const why = String((reason && reason.message) || reason);
 							setError(why);
@@ -328,17 +346,43 @@ html[data-theme="dark"] [${BTN_ATTR}], [data-theme="dark"] [${BTN_ATTR}] { color
 						}
 					})();
 				};
-				// Enter = 删除、Esc = 取消（见 wireKeys 的注释）。busy 变化时重新挂，保证读到最新状态。
-				React.useEffect(() => wireKeys(window, {
+
+				const keyHandlers = {
 					confirm,
 					cancel: close,
 					canConfirm: () => busy !== true && hasBridge === true
-				}), [busy]);
+				};
+				/**
+				 * 键位有**两条**独立通路，任意一条活着就够：
+				 *   1. Modal 自己的 `onKeyDownCapture`（DSH 支持的钩子，事件路径一定经过它）；
+				 *   2. window 捕获监听（3.11.3 用的那条）。
+				 * 3.11.3 实测回车仍然落到「取消」，说明其中一条没生效；与其猜是哪条，不如两条都挂，
+				 * 再加 `started` 闸门保证「删一次」。Enter/Escape 还会记一条诊断（`event: "key"`），
+				 * 下次有问题能直接看出事件到底有没有到。
+				 */
+				const traceKey = (event) => {
+					if (event.key === "Enter" || event.key === "Escape") {
+						recordDiag({ event: "key", key: event.key, seenBy: "modal" });
+					}
+					return makeKeyHandler(keyHandlers)(event);
+				};
+				React.useEffect(() => {
+					const onKeyDown = makeKeyHandler(keyHandlers);
+					const traced = (event) => {
+						if (event.key === "Enter" || event.key === "Escape") {
+							recordDiag({ event: "key", key: event.key, seenBy: "window" });
+						}
+						return onKeyDown(event);
+					};
+					window.addEventListener("keydown", traced, true);
+					return () => window.removeEventListener("keydown", traced, true);
+				}, [busy]);
 				return React.createElement(
 					Modal,
 					{
 						open: true,
 						onClose: close,
+						onKeyDownCapture: traceKey,
 						title: "删除会话？",
 						description: `「${title}」的会话日志会从磁盘上删除，不可恢复。正在运行的工作会先被停止（会话会先归档，所以列表里这一行立刻消失）。`,
 						footer: React.createElement(
@@ -347,7 +391,15 @@ html[data-theme="dark"] [${BTN_ATTR}], [data-theme="dark"] [${BTN_ATTR}] { color
 							React.createElement(Button, { variant: "outline", disabled: busy, onClick: close }, "取消"),
 							React.createElement(
 								Button,
-								{ variant: "outline", className: "dsh-session-delete-danger", disabled: busy || !hasBridge, onClick: confirm },
+								{
+									variant: "outline",
+									className: "dsh-session-delete-danger",
+									disabled: busy || !hasBridge,
+									onClick: confirm,
+									// DSH 的 Modal 会把焦点给 `[data-modal-autofocus]`（没有才退到第一个可聚焦元素）。
+									// 把焦点放在「删除」上，回车就是原生激活这颗按钮 —— 不依赖任何键盘监听。
+									"data-modal-autofocus": "true"
+								},
 								busy ? "正在删除…" : "删除"
 							)
 						)
@@ -400,7 +452,32 @@ html[data-theme="dark"] [${BTN_ATTR}], [data-theme="dark"] [${BTN_ATTR}] { color
 				event.stopPropagation();
 				openDialog(row, sessionId, title);
 			});
+			mine.add(button);
 			return button;
+		}
+
+		/**
+		 * 本模块自己造的按钮（WeakSet，随 DOM 元素回收）。
+		 *
+		 * 为什么需要它：**热更新时旧实例的按钮会留在 DOM 里**，而按钮的闭包绑的是**旧代码**。
+		 * 3.11.3 装上去以后按钮变红（新实例的 CSS 生效了），可点开确认框走的还是 3.11.2 的
+		 * `openDialog`——里面没有键位接管，于是回车照旧等于取消。这就是「样式更新了、行为没更新」的成因。
+		 * 所以扫描时一旦发现行里的按钮**不是自己造的**，就拆掉它、把归档恢复显示，再按当前代码重装一遍。
+		 */
+		const mine = new WeakSet();
+
+		/** 把旧实例留下的按钮拆掉（顺带恢复被它藏起来的归档按钮）。 */
+		function replaceStale(row, existing) {
+			const container = existing.parentElement;
+			if (container !== null) {
+				for (const candidate of container.querySelectorAll("button")) {
+					if (candidate === existing) continue;
+					if (!ARCHIVE_LABELS.includes(candidate.getAttribute("aria-label") ?? "")) continue;
+					if (candidate.style.display === "none") candidate.style.display = "";
+				}
+			}
+			existing.remove();
+			recordDiag({ event: "replaced-stale" });
 		}
 
 		/**
@@ -419,7 +496,13 @@ html[data-theme="dark"] [${BTN_ATTR}], [data-theme="dark"] [${BTN_ATTR}] { color
 			if (key === null || !key.startsWith("session:")) return;
 			const sessionId = key.slice("session:".length);
 			if (sessionId === "") return;
-			if (row.querySelector(`[${BTN_ATTR}]`) !== null) return;
+			const existing = row.querySelector(`[${BTN_ATTR}]`);
+			if (existing !== null) {
+				// 自己装的：这一行已经处理过，跳过。
+				if (mine.has(existing)) return;
+				// 旧实例（热更新前）装的：拆掉重装，否则用户点到的是旧闭包。
+				replaceStale(row, existing);
+			}
 
 			const archiveButton = Array.from(row.querySelectorAll("button"))
 				.find((candidate) => ARCHIVE_LABELS.includes(candidate.getAttribute("aria-label") ?? ""));
