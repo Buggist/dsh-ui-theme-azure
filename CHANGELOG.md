@@ -9,6 +9,47 @@
 
 ---
 
+## 3.11.5 修复：删除时报 `No handler registered for 'dsh-ext:sdel'`（ESM 里没有 `require`）
+
+现象（用户报的）：回车终于生效了，但会话删不掉，确认框不退出并显示
+`Error invoking remote method 'dsh-ext:sdel': Error: No handler registered for 'dsh-ext:sdel'`。
+
+原因：DSH 的 `lib/main.js` 是 **ESM**（`package.json` 里 `"type": "module"`），模块作用域里**没有 `require`**。
+我们注入的主进程代码第一句是 `const F=require("fs")` → 求值时抛 `ReferenceError: require is not defined`
+→ 被这段代码自己的 `try{...}catch{}` 吞掉 → **`ipcMain.handle("dsh-ext:sdel")` 从未注册**。
+preload 那半（`exposeInMainWorld("__DSH_SESSION_DELETE__")`）是 CJS，`require("electron")` 正常，
+所以页面上桥是有的、按钮也正常，只有主进程缺 handler —— 报错文案就是这么来的。
+
+对比：拖出补丁（`ipcMain.on("dsh-ext:start-drag")`）只用 `ipcMain` / `nativeImage` 这两个**已 import** 的绑定，
+所以它一直好用。区别就在「有没有用 `require`」。
+
+为什么测试没抓到：`test/session-delete-patch.mjs` 用 `new Function(..., "require", ...)` 把 `require` 当参数喂进去，
+在测试里永远存在。假环境比真环境宽松，测试就一直绿灯。
+
+做法：
+
+- 注入代码改成**只用 main.js 顶部已经 import 的绑定**：`ipcMain`（electron）、`join`（node:path）、
+  `homedir`（node:os）、`readdirSync` / `existsSync` / `rmSync`（node:fs），一个 `require` 都不碰；
+- `tools/patch-desktop.mjs` 新增**旧版就地修复**：认出 3.11.0~3.11.4 那段 `require` 版本，
+  用后面的空白补齐、**等长原地换掉**（标签 `dsh-ext-sdel:p3i` 不变，自检照旧）。已经打坏的 `app.asar`
+  不用 restore 再 apply，跑一次 apply 就修好；
+- `status` 会明确报「**删除补丁是旧版（用了 require，ESM 里无效）：跑一次 apply 修复**」，
+  不再笼统显示「已打补丁」；
+- 测试不再提供 `require`，并加一条硬检查：片段里只要出现 `require(` 就直接失败，附带原因。
+
+验证（都在 asar **副本**上跑，不碰真机）：
+
+1. `status` → 正确报出「删除补丁是旧版」；
+2. `apply` → `旧版删除补丁就地修复：旧 533 字节 → 新 467 字节，占位 571 字节`，文件大小不变、头部不变、`node --check` 通过；
+3. 修复后的 main.js 里 `require(` 为 0，`ipcMain.handle("dsh-ext:sdel"` 在，五个绑定都能在顶部 import 里找到；
+4. `status` → 「已打补丁（拖出 + 删除会话）」；`restore` → 与备份 SHA256 完全一致；
+5. `test/session-delete-patch.mjs` 23/23（含坏 id、非会话目录、重复删除）。
+
+> 这一版的**插件代码与 3.11.4 完全相同**，所以 tgz 装不装都行；真正要更新的是仓库里的
+> `tools/`，然后在 **DSH 完全退出**的状态下跑一次 `tools\patch-all.bat`。
+
+---
+
 ## 3.11.4 修复：热更新后回车仍是「取消」——旧实例的按钮绑着旧闭包
 
 现象（用户报的）：装 3.11.3 后按钮**变红了**（样式生效），但点垃圾桶弹确认框、按回车依然是取消。

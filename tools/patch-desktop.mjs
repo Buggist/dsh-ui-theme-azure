@@ -60,8 +60,23 @@ const PRELOAD_PATCH =
  *   3. 目录里必须真的有 `session.v<N>.jsonl[.zstd]`，否则不认。
  * 任一条不满足就什么都不删。删失败（会话还开着、文件被占用）把原因带回页面，不静默吞掉。
  * 页面用 `window.__DSH_SESSION_DELETE__.remove(id)` 调到它。
+ *
+ * **只能用 main.js 顶部已经 import 进来的绑定**：那个文件 `"type": "module"`，
+ * 模块里根本没有 `require`。3.11.0~3.11.4 用的 `require("fs")` 会在求值时抛
+ * ReferenceError，被本段自己的 try/catch 吞掉 —— 于是 `ipcMain.handle` 从未注册，
+ * 页面侧只看到 `No handler registered for 'dsh-ext:sdel'`（3.11.5 修的就是这个）。
+ * 现在用的都是现成的导入：`ipcMain`（electron）、`join`（node:path）、
+ * `homedir`（node:os）、`readdirSync` / `existsSync` / `rmSync`（node:fs）。
+ * `test/session-delete-patch.mjs` 现在**不再提供 require**，谁再写回去就直接测试失败。
  */
 const SDEL_MAIN_PATCH =
+	`/*${SDEL_MARKER}:p3i*/;try{ipcMain.handle("dsh-ext:sdel",(e,v)=>{const R=join(process.env.DSH_HOME||join(homedir(),".dsh"),"sessions"),ID=/^session-[0-9a-f-]{36}$/,LOG=/^session\\.v\\d+\\.jsonl/;if(!ID.test(v))return{ok:0,err:"bad id"};let n=0,E="";try{for(const d of readdirSync(R)){const c=join(R,d,v);if(!existsSync(c)||!readdirSync(c).some(x=>LOG.test(x)))continue;rmSync(c,{recursive:true,force:true});n++}}catch(x){E=String(x.message||x)}return{ok:n,err:E}})}catch{}`;
+
+/**
+ * 3.11.0~3.11.4 打进去的那一版（用了 `require`，在 ESM 里必然失效）。
+ * 保留原文是为了 apply 时能**原地换掉**它 —— 只认标记的话，坏代码会一直躺在 app.asar 里。
+ */
+const BROKEN_SDEL_MAIN_PATCH =
 	`/*${SDEL_MARKER}:p3i*/;try{const F=require("fs"),P=require("path"),O=require("os"),R=P.join(process.env.DSH_HOME||P.join(O.homedir(),".dsh"),"sessions"),ID=/^session-[0-9a-f-]{36}$/,LOG=/^session\\.v\\d+\\.jsonl/;ipcMain.handle("dsh-ext:sdel",(e,v)=>{if(!ID.test(v))return{ok:0,err:"bad id"};let n=0,E="";try{for(const d of F.readdirSync(R)){const c=P.join(R,d,v);if(!F.existsSync(c)||!F.readdirSync(c).some(x=>LOG.test(x)))continue;F.rmSync(c,{recursive:true,force:true});n++}}catch(x){E=String(x.message||x)}return{ok:n,err:E}})}catch{}`;
 
 /** preload：把「删除会话」暴露给页面。 */
@@ -109,8 +124,11 @@ function status() {
 	const preloadText = preloadItem === undefined ? "" : contentOf(buffer, dataStart, preloadItem).toString("utf8");
 	const drag = mainText.includes(`${MARKER}:p1i`) && preloadText.includes(`${MARKER}:p2i`);
 	const sdel = mainText.includes(`${SDEL_MARKER}:p3i`) && preloadText.includes(`${SDEL_MARKER}:p4i`);
+	// 3.11.0~3.11.4 的删除补丁在 ESM 里根本注册不上（用了 require），标记在、功能无 —— 必须单独报出来
+	const sdelBroken = mainText.includes(BROKEN_SDEL_MAIN_PATCH);
 	const legacy = mainText.includes(`${MARKER}:p1*/`) && preloadText.includes(`${MARKER}:p2*/`);
-	const label = drag && sdel ? "已打补丁（拖出 + 删除会话）"
+	const label = sdelBroken ? "删除补丁是旧版（用了 require，ESM 里无效）：跑一次 apply 修复"
+		: drag && sdel ? "已打补丁（拖出 + 删除会话）"
 		: drag ? "已打补丁（只有拖出，缺「删除会话」，再跑一次 apply）"
 		: legacy ? "已打旧版补丁（再跑一次 apply 可升级）"
 		: sdel ? "状态异常：有删除补丁但没有拖出补丁，先 restore 再 apply"
@@ -236,7 +254,9 @@ function apply() {
 	const mainText = contentOf(buffer, dataStart, mainItem).toString("utf8");
 	const preloadText = contentOf(buffer, dataStart, preloadItem).toString("utf8");
 	const full = (text) => text.includes(`${MARKER}:p1i`) && text.includes(`${SDEL_MARKER}:p3i`);
-	if (full(mainText) && preloadText.includes(`${MARKER}:p2i`) && preloadText.includes(`${SDEL_MARKER}:p4i`)) {
+	// 旧版删除补丁（用 require 的那一版）在场时必须先修，不能因为「标记都在」就提前返回
+	const hasBrokenSdel = mainText.includes(BROKEN_SDEL_MAIN_PATCH);
+	if (!hasBrokenSdel && full(mainText) && preloadText.includes(`${MARKER}:p2i`) && preloadText.includes(`${SDEL_MARKER}:p4i`)) {
 		console.log("已经打过补丁（拖出 + 删除会话），无需重复。");
 		return;
 	}
@@ -255,6 +275,17 @@ function apply() {
 		mainNext = mainUpgraded.text;
 		preloadNext = preloadUpgraded.text;
 		console.log(`旧版拖出补丁就地升级：main.js 可用 ${mainUpgraded.room} 字节，preload 可用 ${preloadUpgraded.room} 字节`);
+	}
+
+	// 3.11.0~3.11.4 的删除补丁用了 `require`（main.js 是 ESM，没有 require）→ 原地换掉。
+	// 这一段是「已经打坏了」的现场修复：只认标记的话，坏代码会一直留在 app.asar 里。
+	if (mainNext.includes(BROKEN_SDEL_MAIN_PATCH)) {
+		const repaired = upgradeSlot(mainNext, BROKEN_SDEL_MAIN_PATCH, SDEL_MAIN_PATCH);
+		if (repaired === null) {
+			throw new Error("旧版删除补丁的占位空间不够换新：先 restore 再 apply（会重新挑更大的注释位）");
+		}
+		mainNext = repaired.text;
+		console.log(`旧版删除补丁就地修复：旧 ${Buffer.byteLength(BROKEN_SDEL_MAIN_PATCH)} 字节 → 新 ${Buffer.byteLength(SDEL_MAIN_PATCH)} 字节，占位 ${repaired.room} 字节`);
 	}
 
 	/** 把一条补丁装进这个文件的下一个够大的顶层注释位；已经装过就原样返回。 */

@@ -64,16 +64,20 @@ function layout() {
 
 const handlers = new Map();
 const fakeProcess = { env: { DSH_HOME: root } };
-const fakeRequire = (name) => {
-	if (name === "fs") return fs;
-	if (name === "path") return path;
-	if (name === "os") return os;
-	throw new Error(`不认识的模块 ${name}`);
-};
+
+/**
+ * 补丁片段只能依赖 main.js 顶部已 import 的绑定（那个文件 `"type": "module"`，没有 `require`）。
+ * 3.11.0~3.11.4 用的 `require("fs")` 在真实模块里直接抛 ReferenceError、被自身 try/catch 吞掉，
+ * 结果是 `ipcMain.handle` 从未注册，页面报 `No handler registered for 'dsh-ext:sdel'`。
+ * 这个测试以前把 `require` 当参数喂进去，所以一路绿灯 —— 现在不喂了，写回去就失败。
+ */
+if (/\brequire\s*\(/.test(snippet)) {
+	throw new Error("补丁里用了 require：main.js 是 ESM，没有 require（这正是 3.11.5 修掉的坑）");
+}
 
 /* eslint-disable no-new-func */
 const load = new Function(
-	"ipcMain", "process", "require",
+	"ipcMain", "process", "join", "homedir", "readdirSync", "existsSync", "rmSync",
 	`${snippet.replace("/*dsh-ext-sdel:p3i*/", "")}\nreturn { handler: ipcMain.__handler };`,
 );
 
@@ -83,7 +87,7 @@ const ipcMain = {
 		ipcMain.__handler = fn;
 	},
 };
-const { handler } = load(ipcMain, fakeProcess, fakeRequire);
+const { handler } = load(ipcMain, fakeProcess, path.join, os.homedir, fs.readdirSync, fs.existsSync, fs.rmSync);
 if (typeof handler !== "function") throw new Error("补丁没注册 ipcMain.handle");
 
 let failed = 0;
