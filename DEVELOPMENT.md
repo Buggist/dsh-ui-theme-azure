@@ -174,8 +174,8 @@ node tools\publish.mjs             # 真发
 | **自包含 tgz**（`release.mjs` 的产物，组件在包内 `node_modules/`） | ✅ 任意机器都能装，不联网。**这是 README 推荐给用户的路径** |
 | 薄 tgz（依赖写成 `file:./dists/...`） | ❌ pnpm 把包内相对 `file:` 解析到**导入方**目录：`ENOENT ...\profile\dists\xxx.tgz` |
 | `github:` / `git+https:` | ❌ 同一个原因失败（同一个 ENOENT） |
-| `file:<clone 目录>`（带前缀） | ✅ 九个包都装上，但目录得留着、更新要重装。**改代码时用这个** |
-| 裸目录路径（不带 `file:`） | ❌ pnpm 当成 `link:`，只链一个目录，**不装依赖** → 八行 Loader 找不到包 |
+| `file:<clone 目录>`（带前缀） | ✅ 十个包都装上，但目录得留着、更新要重装。**改代码时用这个** |
+| 裸目录路径（不带 `file:`） | ❌ pnpm 当成 `link:`，只链一个目录，**不装依赖** → 十行 Loader 找不到包 |
 | npm（自包含 tgz） | ✅ 只需要发一个包 |
 
 关键点：pnpm 解析依赖包内部 `file:` 依赖时，基准是 importer（profile），不是依赖包自己；
