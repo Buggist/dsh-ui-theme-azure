@@ -5,7 +5,41 @@
 每条都写了「现象 / 原因 / 做法 / 怎么验证的」：这个插件大量依赖 DSH 内部的类名后缀与 `data-*` 属性，
 改动背后的原因往往比改动本身更重要——DSH 一升级，先看这里能省掉重新调查的时间。
 
-版本号规则：三个主题组件、五个桌面组件与组合包共用同一个版本号，由 `node tools/release.mjs <版本>` 一起对齐。
+版本号规则：三个主题组件、六个桌面组件与组合包共用同一个版本号，由 `node tools/release.mjs <版本>` 一起对齐。
+
+---
+
+## 3.11.0 新增：第九个组件 `session-delete` —— 会话删得掉
+
+现象（用户提的）：会话行只有「归档」。归档不释放磁盘，而且还要在「全部对话（显示已归档）」里继续躺着；
+想真正清掉一个会话，DSH 没有任何入口。
+
+原因：**DSH 0.2.0-rc.2 根本没有会话级的删除接口**。查过全部远程命令——`workspace/*` 只有
+`archiveSession` / `unarchiveSession`（`workspace/delete` 删的是「工作区」，不是会话），
+`session/*` 只有 prompt / cancel / rename / page / follow / fork / create 之类；渲染进程又没有文件系统权限。
+所以「真删」只能由主进程做，而主进程只能靠 `app.asar` 补丁进去。
+
+做法：
+
+1. 会话行里那颗归档按钮**换成红色垃圾桶**（归档仍在 `···` 菜单与 `Ctrl+Shift+A`）；
+2. 点击 → DSH 自己的 `Modal` 二次确认（写明不可恢复与目标目录形状）；
+3. 确认 → **先归档**（`archiveSession(id, { stopActivity: true })`）：行立刻从列表消失、正在写这个日志的工作先停；
+   再调 `window.__DSH_SESSION_DELETE__.remove(id)` 真删 `<DSH_HOME>/sessions/<项目>/<会话 id>/`；
+4. `tools/patch-desktop.mjs` 加第二组补丁：`ipcMain.handle("dsh-ext:sdel")` + preload 桥；
+   仍是等长原地改写（头部一个字节不动），两对补丁各占一个顶层注释位，已装过的跳过、`status` 分别报告。
+
+两道安全绳（因为这是全项目唯一删用户数据的代码）：
+
+- 主进程那段带三重校验：id 必须形如 `session-<uuid>`；目标路径必须是 `<sessions>/<一级目录>/<id>`；
+  目录里必须真的有 `session.v*.jsonl` —— 任一条不满足就一个字节都不动；
+- `test/session-delete-patch.mjs` 用假 `ipcMain` + 临时 `DSH_HOME` 把这段代码真跑一遍（22 项断言：
+  正常删除、同 id 在两个项目目录、重复删除、越界 id `../../x`、坏 id、非会话目录）。CI 静态 job 里也跑。
+
+验证：**这个测试当场抓到一个真 bug** —— 为塞进 571 字节的注释位，把 `rmSync` 的参数 golf 成了
+`{ recursive: 1, force: 1 }`，而 Node 24 会抛「options.recursive 必须是 boolean」，也就是删除一次都成功不了。
+改成 `true` 后 22 项全过；补丁在 `app.asar` 的副本上验证过（大小不变、头部未被改动、语法自检通过、重复执行幂等）。
+
+注意：行集合从 8 变 9，**装完必须完全退出 DSH 再打开**；打补丁同样要先退出 DSH。
 
 ---
 

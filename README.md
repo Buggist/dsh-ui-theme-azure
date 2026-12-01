@@ -2,15 +2,18 @@
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
 [![DSH](https://img.shields.io/badge/DeepSeek%20Harness-0.2.0--rc.2-5b6ef5.svg)](https://github.com/deepseek-ai/deepseek-harness)
-[![Components](https://img.shields.io/badge/components-8%20switches-4176e6.svg)](./cordis.patch.yml)
+[![Components](https://img.shields.io/badge/components-9%20switches-4176e6.svg)](./cordis.patch.yml)
+
+> 作者本人：把两个月以来DSH使用中遇到的麻烦逐个解决掉，以插件的形式汇总发布。
+> 自用为主，长期更新。接下来请看首席程序员大肥鱼的介绍。
 
 > 作者本人：把两个月以来DSH使用中遇到的麻烦逐个解决掉，以插件的形式汇总发布。
 > 自用为主，长期更新。接下来请看首席程序员大肥鱼的介绍。
 
 给 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 桌面版准备的 azure 蓝 UI 组合包：
-三个主题组件，加上五个桌面增强与显示修复。
+三个主题组件，加上六个桌面增强与显示修复。
 
-一个组合包，八行 Loader，**八个独立开关**——关掉任意一行不影响其余，也随时可以再打开。
+一个组合包，九行 Loader，**九个独立开关**——关掉任意一行不影响其余，也随时可以再打开。
 
 ![主界面：浅蓝渐变的侧栏、白底会话区、淡蓝输入卡片](docs/screenshots/main-window.png)
 
@@ -26,8 +29,9 @@
 | `dsh-ui-theme-azure-plugin-uninstall` | `ui-theme-azure-plugin-uninstall` | 桌面增强 | 在「已安装」列表里、每个插件开关的左侧给一枚卸载按钮，确认框是 DSH 自己的 `Modal` |
 | `dsh-ui-theme-azure-motion` | `ui-theme-azure-motion` | 显示修复 | 系统关掉「动画效果」时（`prefers-reduced-motion: reduce`），把「进行中」那个转圈重新挂上 |
 | `dsh-ui-theme-azure-file-drag` | `ui-theme-azure-file-drag` | 桌面增强 | 把交付文件拖出 DSH：落到文件夹即同名静默落盘，落到浏览器/播放器即用它打开（需一次性桌面壳补丁） |
+| `dsh-ui-theme-azure-session-delete` | `ui-theme-azure-session-delete` | 桌面增强 | 会话行里用红色垃圾桶取代「归档」：确认后先归档（行立刻消失、正在跑的工作先停），再把这个会话的日志目录从磁盘删掉（同一份桌面壳补丁） |
 
-八个组件彼此独立。主题三件套只写 CSS，关掉就完全回到 DSH 默认外观；五个非主题组件只依赖 DSH 的全局 `--dsw-*`
+九个组件彼此独立。主题三件套只写 CSS，关掉就完全回到 DSH 默认外观；六个非主题组件只依赖 DSH 的全局 `--dsw-*`
 设计令牌、稳定的类名后缀和桌面壳 preload 桥，不依赖任何主题组件。
 
 ## 界面
@@ -59,7 +63,16 @@
 
 ![把交付卡片拖到文件夹，同名文件直接落盘](docs/screenshots/drag-out.gif)
 
-### 5. 其它显示修复
+### 5. 会话删得掉
+
+会话行里原来只有「归档」——归档既不释放磁盘，还要在「全部对话（显示已归档）」里继续躺着。
+现在那个位置是一枚红色垃圾桶：点它弹 DSH 自己的确认框，确认后**先归档**（这一行立刻从列表消失、正在写这个日志的工作先停掉），
+**再把这个会话的日志目录真删掉**。归档没有丢，它还在 `···` 菜单和 `Ctrl+Shift+A` 里。
+
+> 这是全项目唯一会删用户数据的组件，所以：确认框里写明不可恢复；主进程那段代码带三重校验（id 形状、目录名就是该 id、
+> 目录里必须有 `session.v*.jsonl`）；`test/session-delete-patch.mjs` 会把它真跑一遍（含越界 id、坏 id、非会话目录）。
+
+### 6. 其它显示修复
 
 | 项 | 之前 | 现在 |
 |---|---|---|
@@ -76,7 +89,7 @@
 ## 安装
 
 前置：**DeepSeek Harness 桌面版**（在 0.2.0-rc.2 上验证过）。主题三件套只改样式，Web 版里同样生效；
-五个非主题组件里，四个依赖桌面壳（`image-menu` / `plugin-drop` / `plugin-uninstall` / `file-drag`），
+六个非主题组件里，五个依赖桌面壳（`image-menu` / `plugin-drop` / `plugin-uninstall` / `file-drag` / `session-delete`），
 `motion` 只写 CSS，所以在 Web 版里也有效。
 
 ### 第一次装：把 tgz 的完整路径粘进去
@@ -96,7 +109,7 @@
    新增的 Loader 行同样只有重启才加载。**不重启的最坏表现是「插件在跑、按钮和样式却不见了，也没有任何报错」**——
    这不是装坏了，重启即可；
 4. `file-drag` 还要给桌面壳打一次补丁（Windows，需要仓库里的脚本，见下）；
-5. 装好之后打开本组合包详情页，「包含的组件」里应该有八行、都在运行。已有旧版时会自动
+5. 装好之后打开本组合包详情页，「包含的组件」里应该有九行、都在运行。已有旧版时会自动
    「卸载旧版 → 装新版」，不用手动卸。
 
 ### 之后装别的插件包：拖进去就行
@@ -113,17 +126,17 @@ node tools\patch-desktop.mjs status   # 先看当前状态
 node tools\patch-desktop.mjs apply    # 需要时打补丁；restore 是还原（DSH 需完全退出）
 ```
 
-> 只有 `file-drag`（把文件拖出 DSH）需要这一步：它靠 preload 桥接桌面壳的拖出能力，而那段桥要打进
-> `app.asar`。其余七个组件不需要补丁。补丁脚本随仓库走、不随 tgz 走；DSH 升级后重新 `status` 一次。
+> 只有 `file-drag`（把文件拖出 DSH）和 `session-delete`（删会话）需要这一步：它们靠 preload 桥接桌面壳的能力，
+> 而那段桥要打进 `app.asar`。其余七个组件不需要补丁。补丁脚本随仓库走、不随 tgz 走；DSH 升级后重新 `status` 一次。
 
-这个 tgz 是**自包含**的：八个组件就装在包里（`node_modules/` + `bundledDependencies`），
+这个 tgz 是**自包含**的：九个组件就装在包里（`node_modules/` + `bundledDependencies`），
 安装时 pnpm 只用包内副本，不联网、不查 registry。
 
 > **为什么以前装不上**：组合包对组件的依赖如果写成 `file:...`，pnpm 会按**安装方**目录去解析，
 > 于是 `ENOENT ...\profiles\desktop\dists\xxx.tgz`——单个 tgz 分发因此不可能。
-> 这个坑现在由发版脚本消除：`tools/release.mjs` 打包时把八个组件塞进包里、依赖改写成版本号并加
+> 这个坑现在由发版脚本消除：`tools/release.mjs` 打包时把九个组件塞进包里、依赖改写成版本号并加
 > `bundledDependencies`。而 DSH 的 Loader 恰好按**补丁文件所在目录**解析插件名
-> （`vendor/include`：`ctx.baseUrl = new URL('.', 补丁文件)`），所以八行从组合包目录出发就能命中包内组件。
+> （`vendor/include`：`ctx.baseUrl = new URL('.', 补丁文件)`），所以九行从组合包目录出发就能命中包内组件。
 
 ### 从源码安装（改代码时用）
 
@@ -213,17 +226,29 @@ DSH 桌面壳（Electron）**没有默认右键菜单**——主进程里那段 
 
 需要桌面壳补丁（`tools/patch-desktop.mjs`）——Electron 默认会拦掉页面发起的外部拖拽。
 
+### `session-delete`：会话删得掉
+
+DSH 只给会话「归档」，归档不动磁盘、也还得在筛选里继续看到。这个组件把会话行里那颗归档按钮换成红色垃圾桶：
+
+- 点击 → DSH 自己的 `Modal` 二次确认（写明不可恢复、以及要删的目录形状）；
+- 确认 → 先 `workspaces.archiveSession(id, { stopActivity: true })`：这一行立刻从列表消失，正在写这个日志的工作先停；
+- 然后 → `window.__DSH_SESSION_DELETE__.remove(id)` 把 `<DSH_HOME>/sessions/<项目>/<会话 id>/` 真删；
+- 拿不到这个桥（没打补丁）时按钮置灰、确认框里直接写清要跑哪条命令，不做「点了没反应」的按钮；
+- 失败可见：归档被拒、目录被占用、通道缺失，都会弹提示条并写进 `localStorage` 的 `dsh:session-delete:diag`。
+
+归档没有消失：`···` 菜单里的「归档会话」和 `Ctrl+Shift+A` 都还在。想两者都留在行内，把本组件的插入位置从「替换」改成「并列」即可。
+
 ## 开关怎么用
 
 - 关掉某个组件 = 该组件那条 Loader 行被禁用 → 它的浏览器端 bundle 不再加载 → 样式/按钮/菜单随之消失；
-- 八行全关，本组合包仍在（随时能再打开），页面上没有任何改动；
+- 九行全关，本组合包仍在（随时能再打开），页面上没有任何改动；
 - 开关状态写进 profile 的 `cordis.patch.yml`（按行 id 记 `disabled`），和 DSH 自带组合包是同一套机制。
 
 ## 兼容性与已知边界
 
 | 事项 | 现状 |
 |---|---|
-| DSH 版本 | 在 0.2.0-rc.2 桌面版验证。DSH 升级后请先看详情页八行是否都在运行 |
+| DSH 版本 | 在 0.2.0-rc.2 桌面版验证。DSH 升级后请先看详情页九行是否都在运行 |
 | 类名依赖 | 组件靠「类名后缀」匹配（如 `_composerSeat`、`_spinnerMotion`），构建哈希会变但后缀稳定。若某次升级后某行失效，多半是后缀变了——见 [DEVELOPMENT.md](DEVELOPMENT.md) 的排查步骤 |
 | 平台 | 主题三件套跨平台；`image-menu` 的关闭按钮避让、`file-drag` 的拖出、`plugin-drop` 的拖入只在 Windows 桌面壳上验证过 |
 | 剪贴板 | 浏览器只能写**位图**：复制图片后在资源管理器里 `Ctrl+V` 不会生成文件；GIF/WebP 动图只取首帧 |
