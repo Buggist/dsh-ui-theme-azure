@@ -60,6 +60,9 @@ jobs:
       - name: 会话行的装饰逻辑（假 DOM，验替换归档 / 无归档不动 / 无桥不动）
         run: node test/session-delete-dom.mjs
 
+      - name: 确认框键位（Enter=删除、Esc=取消，含修饰键与输入框豁免）
+        run: node test/session-delete-keys.mjs
+
       - name: cordis.patch.yml 的行与组件一致
         run: |
           set -euo pipefail

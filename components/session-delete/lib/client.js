@@ -39,7 +39,7 @@ window.__ModuleLoader__.load({
 		const PLUGIN_ID = "dsh-ui-theme-azure-session-delete";
 
 		/** 诊断里记的版本号（tools/release.mjs 会跟着发版一起改）。 */
-		const VERSION = "3.11.2";
+		const VERSION = "3.11.3";
 
 		const STYLE_ID = "dsh-session-delete-style";
 		const BTN_ATTR = "data-dsh-session-delete";
@@ -91,6 +91,17 @@ html[data-theme="dark"] [${BTN_ATTR}], [data-theme="dark"] [${BTN_ATTR}] { color
 	box-shadow: 0 8px 28px rgba(15, 22, 36, 0.28);
 }
 #${TOAST_ID}[data-error] { background: rgba(150, 40, 38, 0.95); }
+/* 确认框里的「删除」按钮：实心红，和「取消」拉开层级。
+   选 #c62828（红 700）而不是图标用的 #d64541：白字对比度约 5.3:1，#d64541 只有 3.6:1，实心填充后字发虚。
+   深色主题下这个红也够亮，两套主题共用一个色。 */
+.dsh-session-delete-danger {
+	color: #fff !important;
+	background: #c62828 !important;
+	border-color: #c62828 !important;
+}
+.dsh-session-delete-danger:hover:not([disabled]) { background: #b71c1c !important; border-color: #b71c1c !important; }
+.dsh-session-delete-danger[disabled] { opacity: 0.55; }
+.dsh-session-delete-danger:focus-visible { outline: 2px solid rgba(198, 40, 40, 0.55); outline-offset: 2px; }
 `;
 
 		/* ───────────── 诊断 ───────────── */
@@ -206,6 +217,43 @@ html[data-theme="dark"] [${BTN_ATTR}], [data-theme="dark"] [${BTN_ATTR}] { color
 
 		/* ───────────── 确认框 ───────────── */
 
+		/**
+		 * 给确认框挂键盘：**Enter = 删除，Esc = 取消**。
+		 *
+		 * 为什么不用「自动聚焦删除按钮」：Modal 自己的默认动作是聚焦第一个按钮（取消），
+		 * 靠聚焦改默认键位很容易被 DSH 的 Modal 实现变化推翻；这里直接在**捕获阶段**拦 keydown，
+		 * 和 Modal 内部怎么排版无关。
+		 *
+		 * 三条约束：
+		 *   - 只认**单独的** Enter：带修饰键（Ctrl/Cmd/Alt/Shift）的一律放过，避免抢宿主快捷键；
+		 *   - 焦点在输入框/多行文本里时不抢（现在确认框里没有输入控件，将来加了也不会误删）；
+		 *   - `event.repeat` 为真（按住不放）不重复触发。
+		 *
+		 * 抽成独立函数是为了能在 node 里直接测（`test/session-delete-keys.mjs`），不需要 React。
+		 */
+		function wireKeys(target, handlers) {
+			const onKeyDown = (event) => {
+				const key = event.key;
+				if (key === "Escape") {
+					event.preventDefault();
+					handlers.cancel();
+					return;
+				}
+				if (key !== "Enter" || event.repeat === true) return;
+				if (event.ctrlKey === true || event.metaKey === true || event.altKey === true || event.shiftKey === true) return;
+				const tag = event.target === null || event.target === undefined ? "" : String(event.target.tagName ?? "").toUpperCase();
+				if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+				// 现在按不了（正在删 / 没桥 / 按钮禁用）就让回车落回 Modal 的默认动作（取消），
+				// 别把回车吞成「什么都不发生」。
+				if (typeof handlers.canConfirm === "function" && handlers.canConfirm() === false) return;
+				event.preventDefault();
+				event.stopPropagation();
+				handlers.confirm();
+			};
+			target.addEventListener("keydown", onKeyDown, true);
+			return () => target.removeEventListener("keydown", onKeyDown, true);
+		}
+
 		let dialogRoot = null;
 		let dialogHost = null;
 		let closeDialog = null;
@@ -280,6 +328,12 @@ html[data-theme="dark"] [${BTN_ATTR}], [data-theme="dark"] [${BTN_ATTR}] { color
 						}
 					})();
 				};
+				// Enter = 删除、Esc = 取消（见 wireKeys 的注释）。busy 变化时重新挂，保证读到最新状态。
+				React.useEffect(() => wireKeys(window, {
+					confirm,
+					cancel: close,
+					canConfirm: () => busy !== true && hasBridge === true
+				}), [busy]);
 				return React.createElement(
 					Modal,
 					{
@@ -435,6 +489,11 @@ html[data-theme="dark"] [${BTN_ATTR}], [data-theme="dark"] [${BTN_ATTR}] { color
 
 		exports.apply = apply;
 		exports.inject = ["workspaces"];
+		/**
+		 * 只给测试用的钩子（`test/session-delete-keys.mjs`）。键盘拦截是纯函数，
+		 * 单独测比在假 React 里渲染整个 Modal 可靠得多。
+		 */
+		exports.__test = { wireKeys };
 		/**
 		 * **必须返回 module.exports**（3.11.0 的致命 bug 就是漏了这一行）。
 		 *

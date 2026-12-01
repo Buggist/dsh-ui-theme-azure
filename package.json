@@ -1,6 +1,6 @@
 {
   "name": "dsh-ui-theme-azure",
-  "version": "3.11.2",
+  "version": "3.11.3",
   "description": "azure 蓝 UI 组合包：主题三件套（侧栏与顶栏 / 输入卡片 / 压缩上下文按钮）+ 桌面增强与显示修复（图片浏览修复 / 拖入插件包并自动处理同名升级 / 列表内直接卸载插件 / 关掉系统动效时把进行中的转圈找回来 / 把交付文件拖出 DSH），八个组件可在【插件】页里单独开闭",
   "type": "module",
   "main": "lib/index.js",
@@ -25,15 +25,15 @@
     "desktop"
   ],
   "dependencies": {
-    "dsh-ui-theme-azure-sidebar": "file:./dists/dsh-ui-theme-azure-sidebar-3.11.2.tgz",
-    "dsh-ui-theme-azure-composer": "file:./dists/dsh-ui-theme-azure-composer-3.11.2.tgz",
-    "dsh-ui-theme-azure-compact": "file:./dists/dsh-ui-theme-azure-compact-3.11.2.tgz",
-    "dsh-ui-theme-azure-image-menu": "file:./dists/dsh-ui-theme-azure-image-menu-3.11.2.tgz",
-    "dsh-ui-theme-azure-plugin-drop": "file:./dists/dsh-ui-theme-azure-plugin-drop-3.11.2.tgz",
-    "dsh-ui-theme-azure-file-drag": "file:./dists/dsh-ui-theme-azure-file-drag-3.11.2.tgz",
-    "dsh-ui-theme-azure-plugin-uninstall": "file:./dists/dsh-ui-theme-azure-plugin-uninstall-3.11.2.tgz",
-    "dsh-ui-theme-azure-motion": "file:./dists/dsh-ui-theme-azure-motion-3.11.2.tgz",
-    "dsh-ui-theme-azure-session-delete": "file:./dists/dsh-ui-theme-azure-session-delete-3.11.2.tgz"
+    "dsh-ui-theme-azure-sidebar": "file:./dists/dsh-ui-theme-azure-sidebar-3.11.3.tgz",
+    "dsh-ui-theme-azure-composer": "file:./dists/dsh-ui-theme-azure-composer-3.11.3.tgz",
+    "dsh-ui-theme-azure-compact": "file:./dists/dsh-ui-theme-azure-compact-3.11.3.tgz",
+    "dsh-ui-theme-azure-image-menu": "file:./dists/dsh-ui-theme-azure-image-menu-3.11.3.tgz",
+    "dsh-ui-theme-azure-plugin-drop": "file:./dists/dsh-ui-theme-azure-plugin-drop-3.11.3.tgz",
+    "dsh-ui-theme-azure-file-drag": "file:./dists/dsh-ui-theme-azure-file-drag-3.11.3.tgz",
+    "dsh-ui-theme-azure-plugin-uninstall": "file:./dists/dsh-ui-theme-azure-plugin-uninstall-3.11.3.tgz",
+    "dsh-ui-theme-azure-motion": "file:./dists/dsh-ui-theme-azure-motion-3.11.3.tgz",
+    "dsh-ui-theme-azure-session-delete": "file:./dists/dsh-ui-theme-azure-session-delete-3.11.3.tgz"
   },
   "dsh": {
     "manifestVersion": 1,
