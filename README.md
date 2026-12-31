@@ -2,7 +2,7 @@
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
 [![DSH](https://img.shields.io/badge/DeepSeek%20Harness-0.2.0--rc.2-5b6ef5.svg)](https://github.com/deepseek-ai/deepseek-harness)
-[![Components](https://img.shields.io/badge/components-10%20switches-4176e6.svg)](./cordis.patch.yml)
+[![Components](https://img.shields.io/badge/components-12%20switches-4176e6.svg)](./cordis.patch.yml)
 
 > 作者本人：把两个月以来DSH使用中遇到的麻烦逐个解决掉，以插件的形式汇总发布。
 > 自用为主，长期更新。接下来请看首席程序员大肥鱼的介绍。
@@ -11,9 +11,9 @@
 > 需求与取舍由作者拍板，每项改动都由作者在真机上验收。写在这里是说明工作方式，不是署名。
 
 给 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 桌面版准备的 azure 蓝 UI 组合包：
-三个主题组件，加上七个桌面增强、显示修复与键位习惯。
+三个主题组件，加上九个桌面增强、显示修复、键位习惯与标签页整理。
 
-一个组合包，十行 Loader，**十个独立开关**——关掉任意一行不影响其余，也随时可以再打开。
+一个组合包，十二行 Loader，**十二个独立开关**——关掉任意一行不影响其余，也随时可以再打开。
 
 ![主界面：浅蓝渐变的侧栏、白底会话区、淡蓝输入卡片](docs/screenshots/main-window.png)
 
@@ -31,9 +31,11 @@
 | `dsh-ui-theme-azure-file-drag` | `ui-theme-azure-file-drag` | 桌面增强 | 把交付文件拖出 DSH：落到文件夹即同名静默落盘，落到浏览器/播放器即用它打开（需一次性桌面壳补丁） |
 | `dsh-ui-theme-azure-session-delete` | `ui-theme-azure-session-delete` | 桌面增强 | 会话行里用红色垃圾桶取代「归档」：确认后先归档（行立刻消失、正在跑的工作先停），再把这个会话的日志目录从磁盘删掉（同一份桌面壳补丁） |
 | `dsh-ui-theme-azure-send-keymap` | `ui-theme-azure-send-keymap` | 键位习惯 | Enter 换行、Ctrl/Cmd+Enter 发送；Shift+Enter 仍然换行。写长 prompt 时回车不再误发半截消息 |
+| `dsh-ui-theme-azure-sidebar-tabs` | `ui-theme-azure-sidebar-tabs` | 标签页整理 | 右侧栏标签条右端一枚「关闭其它标签页」按钮（≥2 个标签才出现）；标签条空白处右键可「关闭其它 / 关闭全部」 |
+| `dsh-ui-theme-azure-file-link-menu` | `ui-theme-azure-file-link-menu` | 桌面增强 | Agent 发来的文件链接可右键 → 菜单里有「在资源管理器中打开」（走 DSH 宿主自带的 reveal 能力，**不需要桌面壳补丁**） |
 
-十个组件彼此独立。主题三件套只写 CSS，关掉就完全回到 DSH 默认外观；七个非主题组件只依赖 DSH 的全局 `--dsw-*`
-设计令牌、稳定的类名后缀和桌面壳 preload 桥，不依赖任何主题组件。
+十二个组件彼此独立。主题三件套只写 CSS，关掉就完全回到 DSH 默认外观；九个非主题组件只依赖 DSH 的全局 `--dsw-*`
+设计令牌、稳定的 `data-*` 钩子或类名后缀与桌面壳能力，不依赖任何主题组件。
 
 ## 界面
 
@@ -89,11 +91,31 @@
 
 深色主题下同样处理（[深色·右键菜单](docs/screenshots/image-menu-dark.png)）。
 
+### 7. 右侧栏标签一键整理
+
+右侧栏标签越积越多时，标签条最右端（最后一个标签之后、「＋」按钮之前）多一枚小 ✕：
+
+- 点击 → 除了当前激活的那个标签，其余全部关闭；
+- 标签条空白处右键 → 「关闭其它标签页 / 关闭全部标签页」（全部关闭埋在这里，两步更安全）；
+- 只有 1 个标签时按钮不出现；都关不掉（比如只剩「开始」页）时右键菜单不弹；
+- 关标签走 DSH 自己的关闭路径，不弹二次确认；分屏时每个面板各管自己的标签条。
+
+### 8. 文件链接能右键
+
+Agent 发来的文件链接（正文里的文件链接、行内代码里的文件提及、交付文件卡片、已修改文件行）上右键，
+菜单里多一项「在资源管理器中打开」：
+
+- 走的是 DSH 宿主自带的 `session.openWorkspacePath({ action: "reveal" })`——和交付卡片「显示文件位置」同一条路，
+  **不需要重打桌面壳补丁**；
+- 链接里是相对路径时按当前会话的工作目录补成绝对路径；
+- 解析不出路径、或宿主不支持时，不弹菜单、也不吞掉原生右键；输入区里的 `@` 文件引用不接管。
+
 ## 安装
 
 前置：**DeepSeek Harness 桌面版**（在 0.2.0-rc.2 上验证过）。主题三件套只改样式，Web 版里同样生效；
-六个非主题组件里，五个依赖桌面壳（`image-menu` / `plugin-drop` / `plugin-uninstall` / `file-drag` / `session-delete`），
-`motion` 只写 CSS，所以在 Web 版里也有效。
+九个非主题组件里，`image-menu` / `plugin-drop` / `plugin-uninstall` / `file-drag` / `session-delete` 依赖桌面壳，
+`file-link-menu` 用宿主自带的「在资源管理器中显示」能力（桌面版），`motion` 只写 CSS、`send-keymap` 只处理键盘事件、
+`sidebar-tabs` 只操作标签条 DOM（这三者在 Web 版里也有效）。
 
 ### 第一次装：把 tgz 的完整路径粘进去
 
@@ -106,7 +128,7 @@
 2. 打开【插件】→【添加插件】，把 **tgz 的完整路径**粘进输入框：
 
    ```
-   C:\Users\you\Downloads\dsh-ui-theme-azure-3.11.8.tgz
+   C:\Users\you\Downloads\dsh-ui-theme-azure-3.13.0.tgz
    ```
 
    这是**文件**路径，不要加 `file:` 前缀（`file:` 只在「装一个目录」时才需要，见下一节）；
@@ -115,7 +137,7 @@
    **不重启的最坏表现是「插件在跑、按钮和样式却不见了，也没有任何报错」**——这不是装坏了，重启即可；
 4. `file-drag` 和 `session-delete` 还要给桌面壳打一次补丁（Windows；用 Release 页的 patch.zip，
    或仓库里的脚本，见下）；
-5. 装好之后打开本组合包详情页，「包含的组件」里应该有十行、都在运行。已有旧版时会自动
+5. 装好之后打开本组合包详情页，「包含的组件」里应该有十二行、都在运行。已有旧版时会自动
    「卸载旧版 → 装新版」，不用手动卸。
 
 ### 之后装别的插件包：拖进去就行
@@ -150,16 +172,16 @@ node tools\patch-desktop.mjs apply    # 需要时打补丁；restore 是还原�
 想让它顺手打开就加 `-Restart`）。
 
 > 只有 `file-drag`（把文件拖出 DSH）和 `session-delete`（删会话）需要这一步：它们靠 preload 桥接桌面壳的能力，
-> 而那段桥要打进 `app.asar`。其余七个组件不需要补丁。补丁脚本随仓库走、不随 tgz 走；DSH 升级后重新 `status` 一次。
+> 而那段桥要打进 `app.asar`。其余十个组件不需要补丁（`file-link-menu` 用的是宿主已有能力）。补丁脚本随仓库走、不随 tgz 走；DSH 升级后重新 `status` 一次。
 
-这个 tgz 是**自包含**的：十个组件就装在包里（`node_modules/` + `bundledDependencies`），
+这个 tgz 是**自包含**的：十二个组件就装在包里（`node_modules/` + `bundledDependencies`），
 安装时 pnpm 只用包内副本，不联网、不查 registry。
 
 > **为什么以前装不上**：组合包对组件的依赖如果写成 `file:...`，pnpm 会按**安装方**目录去解析，
 > 于是 `ENOENT ...\profiles\desktop\dists\xxx.tgz`——单个 tgz 分发因此不可能。
-> 这个坑现在由发版脚本消除：`tools/release.mjs` 打包时把十个组件塞进包里、依赖改写成版本号并加
+> 这个坑现在由发版脚本消除：`tools/release.mjs` 打包时把十二个组件塞进包里、依赖改写成版本号并加
 > `bundledDependencies`。而 DSH 的 Loader 恰好按**补丁文件所在目录**解析插件名
-> （`vendor/include`：`ctx.baseUrl = new URL('.', 补丁文件)`），所以十行从组合包目录出发就能命中包内组件。
+> （`vendor/include`：`ctx.baseUrl = new URL('.', 补丁文件)`），所以十二行从组合包目录出发就能命中包内组件。
 
 ### 从源码安装（改代码时用）
 
@@ -261,17 +283,37 @@ DSH 只给会话「归档」，归档不动磁盘、也还得在筛选里继续�
 
 归档没有消失：`···` 菜单里的「归档会话」和 `Ctrl+Shift+A` 都还在。想两者都留在行内，把本组件的插入位置从「替换」改成「并列」即可。
 
+### `sidebar-tabs`：右侧栏标签页一键整理
+
+右侧栏的标签越开越多时，不必再逐个去点 ✕：
+
+- **标签条最右端**（最后一个标签之后、「＋」之前）多一枚小 ✕ 按钮，只有 ≥2 个标签时才出现；
+- 点击它 → 保留当前激活的标签，其余全部关闭；走的是每个标签自己的关闭按钮（DSH 自己的关闭路径），不弹确认框；
+- 在**标签条空白处右键** → 菜单「关闭其它标签页 / 关闭全部标签页」——全部关闭放在右键里，两步更安全；
+- 关不掉的情况（例如只剩唯一的「开始」页）不弹空菜单；分屏时每个面板的标签条各自独立；
+- 锚点是 dockkit 的 `data-dockkit-*` 属性，不依赖构建哈希类名；关掉这一行就完全撤掉按钮、菜单和样式。
+
+### `file-link-menu`：文件链接右键「在资源管理器中打开」
+
+Agent 发来的文件链接现在可以右键：
+
+- 正文里的文件链接、行内代码里的文件提及、交付文件卡片、已修改文件行都能右键；
+- 菜单里是「在资源管理器中打开」——调用 DSH 宿主自带的 `session.openWorkspacePath({ action: "reveal" })`，
+  和交付卡片「显示文件位置」走同一条路（Windows 上是 `explorer /select,<路径>`），**不需要桌面壳补丁**；
+- 链接里是相对路径时，用当前会话的 cwd 补成绝对路径；`dsh-resource://`、`/api/file?path=`、`file:///` 也能解；
+- 解析不出路径或宿主不支持时，不弹菜单、也不吞掉原生右键；输入区里的 `@` 文件引用不接管。
+
 ## 开关怎么用
 
 - 关掉某个组件 = 该组件那条 Loader 行被禁用 → 它的浏览器端 bundle 不再加载 → 样式/按钮/菜单随之消失；
-- 十行全关，本组合包仍在（随时能再打开），页面上没有任何改动；
+- 十二行全关，本组合包仍在（随时能再打开），页面上没有任何改动；
 - 开关状态写进 profile 的 `cordis.patch.yml`（按行 id 记 `disabled`），和 DSH 自带组合包是同一套机制。
 
 ## 兼容性与已知边界
 
 | 事项 | 现状 |
 |---|---|
-| DSH 版本 | 在 0.2.0-rc.2 桌面版验证。DSH 升级后请先看详情页十行是否都在运行 |
+| DSH 版本 | 在 0.2.0-rc.2 桌面版验证。DSH 升级后请先看详情页十二行是否都在运行 |
 | 类名依赖 | 组件靠「类名后缀」匹配（如 `_composerSeat`、`_spinnerMotion`），构建哈希会变但后缀稳定。若某次升级后某行失效，多半是后缀变了——见 [DEVELOPMENT.md](DEVELOPMENT.md) 的排查步骤 |
 | 平台 | 主题三件套跨平台；`image-menu` 的关闭按钮避让、`file-drag` 的拖出、`plugin-drop` 的拖入只在 Windows 桌面壳上验证过 |
 | 剪贴板 | 浏览器只能写**位图**：复制图片后在资源管理器里 `Ctrl+V` 不会生成文件；GIF/WebP 动图只取首帧 |
@@ -292,7 +334,7 @@ $env:CHROME_BIN="...\chrome-headless-shell.exe"
 node test\run-harness.mjs harness-composer.html components\composer\lib\client.js
 
 # 发版与发布
-node tools\release.mjs 3.10.2      # 对齐版本 + 打组件 tarball + 打组合包
+node tools\release.mjs 3.13.0      # 对齐版本 + 打组件 tarball + 打组合包
 node tools\publish.mjs --dry-run   # 检查 npm 发布是否就绪（不发）
 
 # 重生成 README 预览图

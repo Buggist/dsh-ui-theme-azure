@@ -4,12 +4,12 @@
 
 ## 1. 项目形态
 
-一个组合包 + 十个独立组件包。十个包共用同一个版本号（`node tools/release.mjs <版本>` 一起对齐）。
+一个组合包 + 十二个独立组件包。十二个包共用同一个版本号（`node tools/release.mjs <版本>` 一起对齐）。
 
 ```
 dsh-ui-theme-azure/
-├── package.json          组合包：dsh.bundle.patch + 八个 file: 依赖（指向 dists/ 的组件 tarball）
-├── cordis.patch.yml      插入十行 Loader（行名 = 十个组件包名）
+├── package.json          组合包：dsh.bundle.patch + 十二个 file: 依赖（指向 dists/ 的组件 tarball）
+├── cordis.patch.yml      插入十二行 Loader（行名 = 十二个组件包名）
 ├── lib/index.js          组合包自身的空 host 半
 ├── components/<name>/    组件包：package.json + lib/{index.js,client.js} + locale/{zh,en}.json
 ├── dists/                组件 tarball（release.mjs 产物；npm 发布与 file: 目录安装都靠它）
@@ -45,6 +45,10 @@ dsh-ui-theme-azure/
 | `plugin-uninstall` | `[data-plugin-panel]`、`li[data-plugin-package]`、`[class*="cardEnd"]`、`require("@deepseek-ai/dsh-client-ui-primitives")` |
 | `motion` | `[class*="_spinnerMotion"]`、`[class*="_spinnerArc"]`，且只覆盖 `prefers-reduced-motion: reduce` 分支 |
 | `file-drag` | `[data-presented-file]`/`[data-review-file]`（路径在 `title`）、`a[href]` 各写法、`window.__DSH_DRAG_OUT__` |
+| `session-delete` | `[data-row-key^="session:"]`（会话行）、归档按钮的 `aria-label`（归档 / 取消归档，中英四种）、`[data-modal-autofocus]`、`window.__DSH_SESSION_DELETE__` |
+| `send-keymap` | `contenteditable` 编辑器、发送按钮的 `aria-label`（发送消息 / 排队发送 / 插话发送 / Send message / Queue send / Steer send）、`aria-activedescendant` |
+| `sidebar-tabs` | `[data-dockkit-strip]`、`[data-dockkit-strip-tabs]`、`[data-dockkit-tab]`、`[data-dockkit-tab-close]`（点它 = 走 DSH 自己的关闭路径）、`[data-dockkit-add-tab]`、`[data-dockkit-strip-fill]` |
+| `file-link-menu` | `ctx.remote.session.openWorkspacePath({ path, action: "reveal" })`（宿主自带，**不要新增 asar 通道**）、`ctx.sessions.list`（取 cwd）、`button[class*="fileLink"]` / `button[class*="fileMention"]`（`title` 是路径）、`[data-presented-file]`、`[data-review-file]`、`a[href]` |
 
 ## 3. 八个坑（都是真踩出来的）
 
@@ -89,9 +93,11 @@ node test\run-harness.mjs harness-plugin-uninstall.html components\plugin-uninst
 node test\run-harness.mjs harness-file-drag.html    components\file-drag\lib\client.js
 node test\run-harness.mjs harness-drop.html         components\plugin-drop\lib\client.js
 node test\run-harness.mjs harness-motion.html       components\motion\lib\client.js --force-prefers-reduced-motion
+node test\run-harness.mjs harness-sidebar-tabs.html components\sidebar-tabs\lib\client.js
+node test\run-harness.mjs harness-file-link-menu.html components\file-link-menu\lib\client.js
 ```
 
-当前基线：7 / 44 / 38 / 39 / 83 / 10 全部通过。报告同时写到 `test/last-report.json`。
+当前基线：7 / 44 / 38 / 39 / 83 / 10 / 28 / 37 全部通过。报告同时写到 `test/last-report.json`。
 
 两条规矩：
 
@@ -138,14 +144,14 @@ node tools\make-demo-gif.mjs --in 拖入.mkv --out docs/screenshots/drop-in.gif 
 ## 6. 发版
 
 ```powershell
-node tools\release.mjs 3.11.0     # 对齐版本 → dists/*.tgz → 装配自包含 tgz 到上级目录
+node tools\release.mjs 3.13.0     # 对齐版本 → dists/*.tgz → 装配自包含 tgz 到上级目录
 ```
 
 脚本做三件事，顺序别搞反：
 
-1. 对齐十个 `package.json` 的版本 + 三个组件里诊断用的版本字符串；
+1. 对齐十二个 `package.json` 的版本 + 组件里诊断用的版本字符串（`plugin-drop` / `plugin-uninstall` / `file-drag` / `session-delete` / `send-keymap` / `sidebar-tabs` / `file-link-menu`）；
 2. 每个组件 `npm pack` 到 `dists/`，并清掉旧版本（仓库只留当前一套）；
-3. **装配自包含包**：临时目录里放 `lib/`、`cordis.patch.yml`、README、LICENSE，十个组件的源码目录
+3. **装配自包含包**：临时目录里放 `lib/`、`cordis.patch.yml`、README、LICENSE，十二个组件的源码目录
    复制进 `node_modules/`，依赖改写成版本号 + `bundledDependencies`，再 `npm pack` 到上级目录。
    这就是用户拖进对话框的那个 tgz。
 
@@ -160,12 +166,12 @@ node tools\release.mjs 3.11.0     # 对齐版本 → dists/*.tgz → 装配自�
 `dsh-ui-theme-azure` 这个包名目前在 npm 上没人占用。发布前先 `npm login`，然后：
 
 ```powershell
-node tools\publish.mjs --dry-run   # 只自检（会核对产物里是否真的带 8 个组件）
+node tools\publish.mjs --dry-run   # 只自检（会核对产物里是否真的带全部组件）
 node tools\publish.mjs             # 真发
 ```
 
 只发**一个**包：组件已经装在自包含产物的 `node_modules/` 里，npm 上不需要存在组件包，
-所以不用「先发八个、再发组合包」，也不需要临时改写依赖。
+所以不用「先发组件、再发组合包」，也不需要临时改写依赖。
 
 ## 7. 分发的硬约束（实测结果）
 
@@ -174,8 +180,8 @@ node tools\publish.mjs             # 真发
 | **自包含 tgz**（`release.mjs` 的产物，组件在包内 `node_modules/`） | ✅ 任意机器都能装，不联网。**这是 README 推荐给用户的路径** |
 | 薄 tgz（依赖写成 `file:./dists/...`） | ❌ pnpm 把包内相对 `file:` 解析到**导入方**目录：`ENOENT ...\profile\dists\xxx.tgz` |
 | `github:` / `git+https:` | ❌ 同一个原因失败（同一个 ENOENT） |
-| `file:<clone 目录>`（带前缀） | ✅ 十个包都装上，但目录得留着、更新要重装。**改代码时用这个** |
-| 裸目录路径（不带 `file:`） | ❌ pnpm 当成 `link:`，只链一个目录，**不装依赖** → 十行 Loader 找不到包 |
+| `file:<clone 目录>`（带前缀） | ✅ 十二个包都装上，但目录得留着、更新要重装。**改代码时用这个** |
+| 裸目录路径（不带 `file:`） | ❌ pnpm 当成 `link:`，只链一个目录，**不装依赖** → 十二行 Loader 找不到包 |
 | npm（自包含 tgz） | ✅ 只需要发一个包 |
 
 关键点：pnpm 解析依赖包内部 `file:` 依赖时，基准是 importer（profile），不是依赖包自己；
@@ -184,15 +190,18 @@ node tools\publish.mjs             # 真发
 所以「组件随包携带 + 依赖写成版本号 + `bundledDependencies`」是唯一能同时满足双方的分发形态，
 由 `tools/release.mjs` 装配、`tools/publish.mjs` 发布。改动发布逻辑时，别把这两个约束搞反。
 
-## 8. 桌面壳补丁（只有 `file-drag` 需要）
+## 8. 桌面壳补丁（只有 `file-drag` 与 `session-delete` 需要）
 ```powershell
 node tools\patch-desktop.mjs status     # 未打 / 已打旧版 / 已打最新
 node tools\patch-desktop.mjs apply      # DSH 必须完全退出；会先备份 app.asar.bak-drag-out
 node tools\patch-desktop.mjs restore
 ```
 
-两处等长改写：`lib/main.js` 补 `ipcMain.on("dsh-ext:start-drag")`，preload 补
-`window.__DSH_DRAG_OUT__.file(path, icon)`。DSH 升级会覆盖补丁，升级后重跑 `status`。
+四处等长改写：`lib/main.js` 补 `ipcMain.on("dsh-ext:start-drag")` 与 `ipcMain.handle("dsh-ext:sdel")`，preload 补
+`window.__DSH_DRAG_OUT__.file(path, icon)` 与 `window.__DSH_SESSION_DELETE__.remove(id)`。DSH 升级会覆盖补丁，升级后重跑 `status`。
+
+> **`file-link-menu` 的「在资源管理器中打开」不走这里**：它用宿主已有的
+> `session.openWorkspacePath({ action: "reveal" })`（见第 2 节表格），不需要改 app.asar。别为它加第三条 IPC 通道。
 
 ## 9. 诊断
 
@@ -205,6 +214,10 @@ node tools\patch-desktop.mjs restore
 | `file-drag` | `dsh:file-drag:diag`（含 `link-unresolved` 的 href） |
 | `file-drag`（探针） | `dsh:file-drag:probe` |
 | `motion` | `dsh:theme-azure-motion:diag` |
+| `session-delete` | `dsh:session-delete:diag` |
+| `send-keymap` | `dsh:send-keymap:diag` |
+| `sidebar-tabs` | `dsh:sidebar-tabs:diag`（`menu-open` / `close-others` / `close-all` 等） |
+| `file-link-menu` | `dsh:file-link-menu:diag`（`menu-open` / `reveal-ok` / `reveal-failed` 等） |
 
 读法：在 DevTools Console 里 `localStorage.getItem("dsh:plugin-drop:diag")`，或直接扫
 `%APPDATA%\@deepseek-ai\dsh-desktop\Local Storage\leveldb`。

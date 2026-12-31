@@ -1,0 +1,279 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>sidebar-tabs harness</title>
+<style>
+  body { margin: 0; padding: 24px; font: 14px/20px system-ui, sans-serif; }
+  [data-dockkit-strip] { display: flex; align-items: center; gap: 4px; height: 28px; padding: 10px 6px 0 10px; border-bottom: 1px solid #ddd; }
+  [data-dockkit-strip-tabs] { display: flex; align-items: center; min-width: 0; }
+  [data-dockkit-tab] { display: flex; align-items: center; height: 28px; padding: 0 10px; }
+  [data-dockkit-strip-fill] { flex: 1 1 0; min-width: 0; }
+  .pane { margin-bottom: 24px; }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<pre id="result">running…</pre>
+<script>
+  window.__ModuleLoader__ = { rows: [], load(row) { this.rows.push(row); } };
+  const $ = (selector, root = document) => root.querySelector(selector);
+  const $$ = (selector, root = document) => Array.from(root.querySelectorAll(selector));
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  async function waitFor(check, timeout = 1500) {
+    const start = Date.now();
+    while (Date.now() - start < timeout) {
+      if (check()) return true;
+      await sleep(15);
+    }
+    return check();
+  }
+
+  /* ───── 假 DSH：按 ui-dockkit TabPanel 的结构搭标签条 ───── */
+  const model = {}; // paneId -> { tabs: [{ id, title, closable }], active }
+
+  function mountPane(paneId) {
+    const section = document.createElement("section");
+    section.className = "pane";
+    section.setAttribute("data-dockkit-pane", paneId);
+    section.innerHTML = `
+      <div role="tablist" data-dockkit-strip="${paneId}">
+        <div role="presentation" data-dockkit-strip-tabs="${paneId}"></div>
+        <button type="button" data-dockkit-add-tab="${paneId}" aria-label="新标签页">＋</button>
+        <div data-dockkit-strip-fill></div>
+        <button type="button" data-dockkit-split-button="${paneId}" aria-label="分栏">⫲</button>
+        <div data-dockkit-strip-chrome><button type="button" id="chrome-${paneId}">⤢</button></div>
+      </div>
+      <div data-dockkit-pane-body></div>`;
+    document.getElementById("app").appendChild(section);
+  }
+
+  function resetPane(paneId, tabs, active) {
+    model[paneId] = { tabs: tabs.map((tab) => ({ closable: true, ...tab })), active };
+    renderTabs(paneId);
+  }
+
+  /** 模拟 React 重渲染：整块重建标签 DOM（新节点），标签条本身不动。 */
+  function renderTabs(paneId) {
+    const state = model[paneId];
+    const box = document.querySelector(`[data-dockkit-strip-tabs="${paneId}"]`);
+    const nodes = state.tabs.map((tab) => {
+      const node = document.createElement("div");
+      node.setAttribute("role", "tab");
+      node.setAttribute("data-dockkit-tab", tab.id);
+      node.setAttribute("aria-selected", String(tab.id === state.active));
+      node.append(tab.title);
+      if (tab.closable !== false) {
+        const close = document.createElement("button");
+        close.type = "button";
+        close.setAttribute("data-dockkit-tab-close", tab.id);
+        close.setAttribute("aria-label", "关闭");
+        close.textContent = "✕";
+        close.addEventListener("click", () => {
+          // React 的更新是异步落 DOM 的：等一小会儿再真的移除 / 重渲染
+          setTimeout(() => {
+            state.tabs = state.tabs.filter((item) => item.id !== tab.id);
+            if (state.active === tab.id) state.active = state.tabs[0] ? state.tabs[0].id : null;
+            renderTabs(paneId);
+          }, 12);
+        });
+        node.appendChild(close);
+      }
+      return node;
+    });
+    box.replaceChildren(...nodes);
+  }
+
+  function tabIds(paneId) {
+    return $$(`[data-dockkit-tab]`, document.querySelector(`[data-dockkit-strip="${paneId}"]`)).map((node) => node.getAttribute("data-dockkit-tab"));
+  }
+
+  function toolOf(paneId) {
+    const strip = document.querySelector(`[data-dockkit-strip="${paneId}"]`);
+    return strip.querySelector(":scope > [data-dsh-azure-sidebar-tabs]");
+  }
+
+  function menu() {
+    return document.getElementById("dsh-azure-sidebar-tabs-menu");
+  }
+
+  function rightClick(target) {
+    const event = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: 120, clientY: 60 });
+    target.dispatchEvent(event);
+    return event;
+  }
+
+  mountPane("pane-1");
+  mountPane("pane-2");
+
+  window.__test = { model, resetPane, tabIds, toolOf, menu, rightClick, sleep, waitFor };
+</script>
+<script src="/client.js"></script>
+<script>
+(async function () {
+  const steps = [];
+  const assert = (name, ok, extra) => steps.push({ name, ok: !!ok, extra: extra === undefined ? "" : String(extra) });
+  const { resetPane, tabIds, toolOf, menu, rightClick, sleep, waitFor } = window.__test;
+  const report = (ok) => fetch("/report", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ ok, steps })
+  });
+
+  try {
+    const row = window.__ModuleLoader__.rows[0];
+    assert("模块已注册", row !== undefined && row.id === "dsh-ui-theme-azure-sidebar-tabs", row && row.id);
+    const mod = row.factory(function () { throw new Error("no require expected"); });
+    assert("factory 返回的模块带 apply", typeof mod?.apply === "function");
+    const cleanups = [];
+    mod.apply({ effect(fn) { cleanups.push(fn()); } });
+
+    // 1) 3 个标签（t1 激活）：按钮插在标签容器之后、加号按钮之前
+    resetPane("pane-1", [
+      { id: "t1", title: "甲" },
+      { id: "t2", title: "乙" },
+      { id: "t3", title: "丙" }
+    ], "t1");
+    await sleep(80);
+    const strip1 = document.querySelector('[data-dockkit-strip="pane-1"]');
+    const tool = toolOf("pane-1");
+    assert("≥2 个标签时出现自己的按钮", tool !== null);
+    assert("按钮紧跟在标签容器之后（在「＋」之前）",
+      tool !== null && tool.previousElementSibling?.hasAttribute("data-dockkit-strip-tabs")
+      && tool.nextElementSibling?.hasAttribute("data-dockkit-add-tab"));
+    assert("按钮带 aria-label / title「关闭其它标签页」",
+      tool?.querySelector("button")?.getAttribute("aria-label") === "关闭其它标签页"
+      && tool?.querySelector("button")?.getAttribute("title") === "关闭其它标签页");
+    assert("按钮里是 14px 的 ✕ 图标", tool?.querySelector("button svg")?.getAttribute("width") === "14");
+
+    // 2) 只有 1 个标签的标签条：不出现按钮
+    resetPane("pane-2", [{ id: "u1", title: "独" }], "u1");
+    await sleep(80);
+    assert("只有 1 个标签时不出现按钮", toolOf("pane-2") === null);
+
+    // 3) 标签从 3 个关到 1 个：按钮跟着消失
+    resetPane("pane-1", [
+      { id: "t1", title: "甲" },
+      { id: "t2", title: "乙" }
+    ], "t1");
+    await sleep(80);
+    assert("2 个标签时仍出现", toolOf("pane-1") !== null);
+    resetPane("pane-1", [{ id: "t1", title: "甲" }], "t1");
+    assert("降到 1 个标签后按钮被撤掉", await waitFor(() => toolOf("pane-1") === null));
+
+    // 4) 点自己的按钮：只留当前激活标签，其它全关
+    resetPane("pane-1", [
+      { id: "t1", title: "甲" },
+      { id: "t2", title: "乙" },
+      { id: "t3", title: "丙" },
+      { id: "t4", title: "丁" }
+    ], "t2");
+    await sleep(80);
+    localStorage.removeItem("dsh:sidebar-tabs:diag");
+    toolOf("pane-1").querySelector("button").click();
+    await waitFor(() => JSON.stringify(tabIds("pane-1")) === '["t2"]');
+    assert("点「关闭其它」后只剩当前激活标签", JSON.stringify(tabIds("pane-1")) === '["t2"]', tabIds("pane-1").join(","));
+    // 等关闭循环彻底收尾（诊断里会记 close-others），再改标签条，避免和测试自己的重渲染打架
+    await waitFor(() => (localStorage.getItem("dsh:sidebar-tabs:diag") ?? "").includes('"event":"close-others"'));
+    assert("只剩 1 个后按钮也消失了", await waitFor(() => toolOf("pane-1") === null));
+
+    // 5) 标签条空白处右键 → 菜单两项都在
+    resetPane("pane-1", [
+      { id: "t1", title: "甲" },
+      { id: "t2", title: "乙" }
+    ], "t1");
+    await sleep(80);
+    const fill = document.querySelector('[data-dockkit-strip="pane-1"] [data-dockkit-strip-fill]');
+    const evBlank = rightClick(fill);
+    const opened = menu();
+    assert("空白处右键弹出菜单", opened !== null);
+    assert("右键事件被接管（preventDefault）", evBlank.defaultPrevented === true);
+    const labels = (opened?.querySelectorAll("button") ?? []).length === 2
+      ? Array.from(opened.querySelectorAll("button")).map((b) => b.textContent).join("|")
+      : "";
+    assert("菜单有「关闭其它 / 关闭全部」两项", labels === "关闭其它标签页|关闭全部标签页", labels);
+
+    // 6) 菜单选「关闭其它标签页」
+    localStorage.removeItem("dsh:sidebar-tabs:diag");
+    Array.from(opened.querySelectorAll("button")).find((b) => b.textContent === "关闭其它标签页").click();
+    await waitFor(() => JSON.stringify(tabIds("pane-1")) === '["t1"]');
+    assert("菜单「关闭其它」只留激活标签", JSON.stringify(tabIds("pane-1")) === '["t1"]', tabIds("pane-1").join(","));
+    assert("选完菜单关闭", await waitFor(() => menu() === null));
+    await waitFor(() => (localStorage.getItem("dsh:sidebar-tabs:diag") ?? "").includes('"event":"close-others"'));
+    await sleep(80);
+
+    // 7) 菜单选「关闭全部标签页」：能关的全关
+    resetPane("pane-1", [
+      { id: "t1", title: "甲" },
+      { id: "t2", title: "乙" },
+      { id: "t3", title: "丙" }
+    ], "t1");
+    await sleep(80);
+    rightClick(document.querySelector('[data-dockkit-strip="pane-1"] [data-dockkit-strip-fill]'));
+    const menu2 = menu();
+    localStorage.removeItem("dsh:sidebar-tabs:diag");
+    Array.from(menu2.querySelectorAll("button")).find((b) => b.textContent === "关闭全部标签页").click();
+    await waitFor(() => tabIds("pane-1").length === 0);
+    assert("菜单「关闭全部」把标签关空", tabIds("pane-1").length === 0, tabIds("pane-1").join(","));
+    await waitFor(() => (localStorage.getItem("dsh:sidebar-tabs:diag") ?? "").includes('"event":"close-all"'));
+    await sleep(80);
+
+    // 8) 关不掉的那个（没有关闭按钮）保持原样：只剩它时菜单不弹、也不吞右键
+    resetPane("pane-1", [{ id: "guide", title: "开始", closable: false }], "guide");
+    await sleep(80);
+    const evGuide = rightClick(document.querySelector('[data-dockkit-strip="pane-1"] [data-dockkit-strip-fill]'));
+    assert("没有可关的标签时不弹空气菜单", menu() === null);
+    assert("也没有 preventDefault（放行原生右键）", evGuide.defaultPrevented === false);
+
+    // 9) 1 个可关的标签：菜单里「关闭其它」禁用、「关闭全部」可用
+    resetPane("pane-1", [{ id: "t1", title: "甲" }], "t1");
+    await sleep(80);
+    rightClick(document.querySelector('[data-dockkit-strip="pane-1"] [data-dockkit-strip-fill]'));
+    const menu3 = menu();
+    const othersBtn = menu3?.querySelector('button[data-action="others"]');
+    const allBtn = menu3?.querySelector('button[data-action="all"]');
+    assert("1 个可关标签：「关闭其它」禁用、「关闭全部」可用",
+      othersBtn?.disabled === true && allBtn?.disabled === false);
+    // 结束这一轮菜单
+    localStorage.removeItem("dsh:sidebar-tabs:diag");
+    allBtn.click();
+    await waitFor(() => tabIds("pane-1").length === 0);
+    await waitFor(() => (localStorage.getItem("dsh:sidebar-tabs:diag") ?? "").includes('"event":"close-all"'));
+    await sleep(80);
+
+    // 10) 标签本身 / 按钮 / chrome 上的右键不归我们管
+    resetPane("pane-1", [
+      { id: "t1", title: "甲" },
+      { id: "t2", title: "乙" }
+    ], "t1");
+    await sleep(80);
+    rightClick(document.querySelector('[data-dockkit-strip="pane-1"] [data-dockkit-tab="t2"]'));
+    assert("右键在标签上不弹我们的菜单（留给 DSH 自己的标签菜单）", menu() === null);
+    rightClick(document.querySelector('[data-dockkit-strip="pane-1"] [data-dockkit-add-tab]'));
+    assert("右键在加号按钮上不弹菜单", menu() === null);
+    rightClick(document.getElementById("chrome-pane-1"));
+    assert("右键在面板 chrome 上不弹菜单", menu() === null);
+
+    // 11) Escape 关菜单
+    rightClick(document.querySelector('[data-dockkit-strip="pane-1"] [data-dockkit-strip-fill]'));
+    assert("再次右键能弹出菜单", menu() !== null);
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    assert("Escape 关掉菜单", menu() === null);
+
+    // 12) 关闭插件：按钮、样式、监听全部撤掉
+    for (const cleanup of cleanups) cleanup();
+    await sleep(60);
+    assert("卸载后按钮撤掉", toolOf("pane-1") === null);
+    assert("卸载后样式撤掉", document.getElementById("dsh-azure-sidebar-tabs-style") === null);
+    rightClick(document.querySelector('[data-dockkit-strip="pane-1"] [data-dockkit-strip-fill]'));
+    assert("卸载后右键不再弹菜单", menu() === null);
+
+    await report(steps.every((step) => step.ok));
+  } catch (error) {
+    assert("脚本异常：" + (error && error.stack || error), false);
+    await report(false);
+  }
+})();
+</script>
+</body>
+</html>

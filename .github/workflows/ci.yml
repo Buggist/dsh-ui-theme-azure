@@ -29,7 +29,7 @@ jobs:
           done < <(git ls-files '*.js' '*.mjs')
           echo "checked $count files"
 
-      - name: package.json 校验（九个包）
+      - name: package.json 校验（全部包）
         run: |
           set -euo pipefail
           node --input-type=module -e '
@@ -54,7 +54,7 @@ jobs:
       - name: 删除会话的注入代码（跑真 fs，验三重校验）
         run: node test/session-delete-patch.mjs
 
-      - name: 九个组件的客户端半都能作为插件加载（守 return module.exports）
+      - name: 全部组件的客户端半都能作为插件加载（守 return module.exports）
         run: node test/client-modules.mjs
 
       - name: 会话行的装饰逻辑（假 DOM，验替换归档 / 无归档不动 / 无桥不动）
@@ -94,7 +94,7 @@ jobs:
           which google-chrome || which google-chrome-stable || which chromium || which chromium-browser
           echo "CHROME_BIN=$(which google-chrome || which google-chrome-stable || which chromium || which chromium-browser)" >> "$GITHUB_ENV"
 
-      - name: 跑六个 harness
+      - name: 跑八个 harness
         run: |
           set -euo pipefail
           node test/run-harness.mjs harness-composer.html components/composer/lib/client.js
@@ -103,3 +103,5 @@ jobs:
           node test/run-harness.mjs harness-file-drag.html components/file-drag/lib/client.js
           node test/run-harness.mjs harness-drop.html components/plugin-drop/lib/client.js
           node test/run-harness.mjs harness-motion.html components/motion/lib/client.js --force-prefers-reduced-motion
+          node test/run-harness.mjs harness-sidebar-tabs.html components/sidebar-tabs/lib/client.js
+          node test/run-harness.mjs harness-file-link-menu.html components/file-link-menu/lib/client.js

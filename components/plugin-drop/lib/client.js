@@ -241,7 +241,7 @@ window.__ModuleLoader__.load({
 				const wizard = document.querySelector("[data-install-phase]");
 				const payload = {
 					at: Date.now(),
-					version: "3.12.0",
+					version: "3.13.0",
 					bridge: pathBridge() !== null,
 					remote: pluginManager() !== null,
 					desktop: isDesktopPlatform(),

@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Tab clean-up",
+    "description": "Non-theme · Right sidebar tabs: a \"Close other tabs\" button at the end of the strip (shown with 2+ tabs), plus a right-click menu on the strip's blank area for \"Close other tabs / Close all tabs\"."
+  }
+}

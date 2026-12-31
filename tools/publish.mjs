@@ -4,9 +4,9 @@
  *   node tools/publish.mjs --dry-run     # 只自检，不真发
  *   node tools/publish.mjs               # 真发（需要先 npm login）
  *
- * 只需要发一个包：`release.mjs` 已经把八个组件装进产物的 `node_modules/` 里，
+ * 只需要发一个包：`release.mjs` 已经把全部组件装进产物的 `node_modules/` 里，
  * 依赖声明是版本号 + `bundledDependencies`，所以 npm 上不需要存在任何组件包，
- * pnpm 装的时候也只会用包内副本。这也是为什么不再需要「先发八个组件、再发组合包」。
+ * pnpm 装的时候也只会用包内副本。这也是为什么不再需要「先发组件、再发组合包」。
  *
  * 产物路径默认 `<项目>/../dsh-ui-theme-azure-<版本>.tgz`，可用第一个参数指定别的路径。
  */
@@ -29,21 +29,25 @@ if (!fs.existsSync(tgz)) {
   process.exit(2);
 }
 
-/** 产物里必须真的带着八个组件，否则发上去就是一个装不上的包。 */
+/** 产物里必须真的带着全部组件（与组合包 package.json 的依赖一一对应），否则发上去就是一个装不上的包。 */
 function bundledComponents(file) {
   try {
     const listing = execFileSync("tar", ["-tzf", file], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
-    return [...new Set([...listing.matchAll(/package\/node_modules\/(dsh-ui-theme-azure-[a-z-]+)\//g)].map(match => match[1]))];
+    return [...new Set([...listing.matchAll(/package\/node_modules\/(dsh-ui-theme-azure-[a-z-]+)\//g)].map(match => match[1]))].sort();
   } catch {
     return undefined;
   }
 }
 
+const rootPackage = JSON.parse(fs.readFileSync(path.join(project, "package.json"), "utf8"));
+const expected = Object.keys(rootPackage.dependencies ?? {})
+  .filter(name => name.startsWith("dsh-ui-theme-azure-") && name !== rootPackage.name)
+  .sort();
 const components = bundledComponents(tgz);
 if (components === undefined) {
   console.warn("（这台机器没有可用的 tar，跳过「组件是否随包携带」的自检）");
-} else if (components.length !== 8) {
-  console.error(`产物里只找到 ${components.length} 个组件，应当 8 个——先重跑 release.mjs`);
+} else if (expected.length === 0 || JSON.stringify(components) !== JSON.stringify(expected)) {
+  console.error(`产物里的组件与 package.json 依赖不一致：找到 ${components.length} 个，应有 ${expected.length} 个——先重跑 release.mjs`);
   process.exit(2);
 } else {
   console.log(`自检通过：产物里带 ${components.length} 个组件`);

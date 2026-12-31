@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>file-link-menu harness</title>
+<style>
+  body { margin: 0; padding: 24px; font: 14px/20px system-ui, sans-serif; }
+  #transcript { width: 560px; }
+  .spacer { height: 200px; }
+</style>
+</head>
+<body>
+<div id="transcript">
+  <!-- 1) 正文里的文件链接（MarkdownFileLink：button.fileMention.fileLink，title 是路径） -->
+  <p><button type="button" id="link-md" class="v5IAXa_fileMention v5IAXa_fileLink" title="C:/work/proj/report.html">报告.html</button></p>
+
+  <!-- 2) 内联代码里的文件提及（button.fileMention，title 是相对路径） -->
+  <p><code><button type="button" id="mention-code" class="v5IAXa_fileMention" title="deep/notes.md" aria-label="预览 deep/notes.md">notes.md</button></code></p>
+
+  <!-- 3) 交付文件卡片 -->
+  <div data-presented-file id="card">
+    <button type="button" class="cardPreview" title="C:\work\proj\deliver.pdf"></button>
+    <span class="fileIcon"></span>
+    <span class="fileName">deliver.pdf</span>
+  </div>
+
+  <!-- 4) 已修改文件行的 review 文件 -->
+  <button type="button" id="review" data-review-file="C:\work\proj\src\a.ts" title="src/a.ts">a.ts</button>
+
+  <!-- 5) 普通链接：/api/file?path= / file:/// / dsh-resource:// / https -->
+  <p><a id="anchor-api" href="/api/file?path=C%3A%5Cwork%5Cproj%5Cimg.png">img.png</a></p>
+  <p><a id="anchor-file" href="file:///C:/work/proj/b.html">b.html</a></p>
+  <p><a id="anchor-res" href="dsh-resource://file/session/s1/docs/guide.md">guide.md</a></p>
+  <p><a id="anchor-web" href="https://example.com/x">example</a></p>
+
+  <!-- 6) 兜底：像文件名的按钮 + 绝对路径 title -->
+  <p><button type="button" id="fallback" title="C:\work\proj\out.tgz">out.tgz</button></p>
+
+  <!-- 7) 这些都不该接管：@ 引用、输入区、没有路径的提及、普通行内代码 -->
+  <p><button type="button" id="ref-chip" data-ref-chip="file" class="v5IAXa_fileMention" title="@C:\work\proj\x.md">x.md</button></p>
+  <div id="composer" contenteditable="true"><button type="button" id="editor-chip" class="v5IAXa_fileMention" title="C:\work\proj\editor.md">editor.md</button></div>
+  <p><code><button type="button" id="mention-nopath" class="v5IAXa_fileMention">nothing.md</button></code></p>
+  <p><code>plain.md</code></p>
+
+  <!-- 8) 会失败的路径 -->
+  <p><button type="button" id="link-fail" class="v5IAXa_fileLink" title="C:/work/proj/fail.md">fail.md</button></p>
+
+  <div class="spacer"></div>
+</div>
+<pre id="result">running…</pre>
+<script>
+  window.__ModuleLoader__ = { rows: [], load(row) { this.rows.push(row); } };
+  const $ = (id) => document.getElementById(id);
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  async function waitFor(check, timeout = 1500) {
+    const start = Date.now();
+    while (Date.now() - start < timeout) {
+      if (check()) return true;
+      await sleep(15);
+    }
+    return check();
+  }
+  function menu() {
+    return document.getElementById("dsh-azure-filelink-menu");
+  }
+  function rightClick(target, x = 120, y = 60) {
+    const event = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: x, clientY: y });
+    target.dispatchEvent(event);
+    return event;
+  }
+  function item() {
+    return menu()?.querySelector('button[data-action="reveal"]') ?? null;
+  }
+  window.__test = { $, sleep, waitFor, menu, item, rightClick };
+</script>
+<script src="/client.js"></script>
+<script>
+(async function () {
+  const steps = [];
+  const assert = (name, ok, extra) => steps.push({ name, ok: !!ok, extra: extra === undefined ? "" : String(extra) });
+  const report = (ok) => fetch("/report", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ ok, steps })
+  });
+  const { $, sleep, waitFor, menu, item, rightClick } = window.__test;
+
+  try {
+    const row = window.__ModuleLoader__.rows[0];
+    assert("模块已注册", row !== undefined && row.id === "dsh-ui-theme-azure-file-link-menu", row && row.id);
+    const mod = row.factory(function () { throw new Error("no require expected"); });
+    assert("factory 返回的模块带 apply", typeof mod?.apply === "function");
+    assert("inject 声明了 remote / remote.session / sessions",
+      Array.isArray(mod.inject) && ["remote", "remote.session", "sessions"].every((name) => mod.inject.includes(name)),
+      JSON.stringify(mod?.inject));
+
+    const calls = [];
+    let failMode = false;
+    const remote = {
+      session: {
+        openWorkspacePath: async (request) => {
+          calls.push(request);
+          if (failMode) return { ok: false, error: { code: "gateway/internal", message: "boom" } };
+          return { ok: true, value: { opened: true } };
+        }
+      }
+    };
+    const sessions = {
+      list: {
+        getSnapshot: () => ({
+          byId: {
+            s1: { cwd: "C:\\work\\proj", retainedBy: { mainView: 1 } }
+          }
+        })
+      }
+    };
+    const cleanups = [];
+    mod.apply({ remote, sessions, effect(fn) { cleanups.push(fn()); } });
+    await sleep(30);
+    assert("诊断记录了 install 且宿主可用", (localStorage.getItem("dsh:file-link-menu:diag") ?? "").includes('"install"'));
+
+    const clickItem = () => item().click();
+
+    // 1) 正文里的文件链接（绝对路径）
+    const ev1 = rightClick($("link-md"));
+    assert("文件链接上右键弹出菜单", menu() !== null);
+    assert("右键事件被接管（preventDefault）", ev1.defaultPrevented === true);
+    assert("菜单项是「在资源管理器中打开」", item()?.textContent.trim() === "在资源管理器中打开", item()?.textContent);
+    assert("菜单顶部显示解析出的路径", menu()?.querySelector(".dsh-azure-filemenu__info")?.textContent === "C:/work/proj/report.html");
+    assert("菜单项拿到焦点", document.activeElement === item());
+    clickItem();
+    await waitFor(() => calls.length === 1);
+    assert("调用宿主 openWorkspacePath 且 action=reveal",
+      calls.length === 1 && calls[0].path === "C:/work/proj/report.html" && calls[0].action === "reveal",
+      JSON.stringify(calls[0]));
+    assert("成功后菜单自动关闭", await waitFor(() => menu() === null));
+    assert("成功写进诊断", (localStorage.getItem("dsh:file-link-menu:diag") ?? "").includes("reveal-ok"));
+
+    // 2) 内联文件提及：相对路径用会话 cwd 补全
+    rightClick($("mention-code"));
+    assert("内联文件提及也能右键", menu() !== null);
+    clickItem();
+    await waitFor(() => calls.length === 2);
+    assert("相对路径按会话 cwd 补成绝对路径",
+      calls.length === 2 && calls[1].path === "C:\\work\\proj\\deep\\notes.md" && calls[1].action === "reveal",
+      JSON.stringify(calls[1]));
+    await waitFor(() => menu() === null);
+
+    // 3) 交付文件卡片
+    rightClick(document.querySelector("#card .fileName"));
+    assert("交付文件卡片能右键", menu() !== null);
+    clickItem();
+    await waitFor(() => calls.length === 3);
+    assert("卡片路径来自卡片的绝对 title", calls[2]?.path === "C:\\work\\proj\\deliver.pdf", JSON.stringify(calls[2]));
+    await waitFor(() => menu() === null);
+
+    // 4) 已修改文件行
+    rightClick($("review"));
+    clickItem();
+    await waitFor(() => calls.length === 4);
+    assert("review 文件路径来自 data-review-file", calls[3]?.path === "C:\\work\\proj\\src\\a.ts", JSON.stringify(calls[3]));
+    await waitFor(() => menu() === null);
+
+    // 5) 普通链接的三种写法
+    rightClick($("anchor-api"));
+    clickItem();
+    await waitFor(() => calls.length === 5);
+    assert("/api/file?path= 解出本地路径", calls[4]?.path === "C:\\work\\proj\\img.png", JSON.stringify(calls[4]));
+    await waitFor(() => menu() === null);
+
+    rightClick($("anchor-file"));
+    clickItem();
+    await waitFor(() => calls.length === 6);
+    assert("file:/// 解出本地路径", calls[5]?.path === "C:/work/proj/b.html", JSON.stringify(calls[5]));
+    await waitFor(() => menu() === null);
+
+    rightClick($("anchor-res"));
+    clickItem();
+    await waitFor(() => calls.length === 7);
+    assert("dsh-resource:// 按会话 cwd 解出绝对路径",
+      calls[6]?.path === "C:\\work\\proj\\docs\\guide.md", JSON.stringify(calls[6]));
+    await waitFor(() => menu() === null);
+
+    // 6) 兜底：像文件名的按钮 + 绝对 title
+    rightClick($("fallback"));
+    assert("兜底规则也认得文件按钮", menu() !== null);
+    clickItem();
+    await waitFor(() => calls.length === 8);
+    assert("兜底路径来自 title", calls[7]?.path === "C:\\work\\proj\\out.tgz", JSON.stringify(calls[7]));
+    await waitFor(() => menu() === null);
+
+    // 7) 不该接管的
+    const before = calls.length;
+    const evWeb = rightClick($("anchor-web"));
+    assert("网页链接不弹菜单、也不吞右键", menu() === null && evWeb.defaultPrevented === false);
+    rightClick($("ref-chip"));
+    assert("@ 引用（data-ref-chip）不弹菜单", menu() === null);
+    rightClick($("editor-chip"));
+    assert("输入区里的文件提及不弹菜单", menu() === null);
+    rightClick($("mention-nopath"));
+    assert("没有路径的提及不弹菜单", menu() === null);
+    assert("这些右键都没有触发宿主调用", calls.length === before);
+
+    // 8) 宿主返回失败：菜单不关、文案提示、还能重试
+    failMode = true;
+    rightClick($("link-fail"));
+    clickItem();
+    await waitFor(() => (item()?.querySelector(".dsh-azure-filemenu__label") ?? item())?.textContent === "打开失败，请重试");
+    assert("失败时菜单项文案变成「打开失败，请重试」",
+      (item()?.querySelector(".dsh-azure-filemenu__label") ?? item())?.textContent === "打开失败，请重试");
+    assert("失败时菜单保持打开", menu() !== null);
+    assert("失败写进诊断", (localStorage.getItem("dsh:file-link-menu:diag") ?? "").includes("reveal-failed"));
+    assert("失败后按钮恢复可用",
+      await waitFor(() => item()?.disabled === false && (item()?.querySelector(".dsh-azure-filemenu__label") ?? item())?.textContent === "在资源管理器中打开", 2500));
+    failMode = false;
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    assert("Escape 关掉菜单", menu() === null);
+
+    // 9) 菜单贴边不跑出视口
+    rightClick($("link-md"), window.innerWidth - 4, window.innerHeight - 4);
+    const rect = menu().getBoundingClientRect();
+    assert("菜单贴边修正：不出视口",
+      rect.right <= window.innerWidth - 7 && rect.bottom <= window.innerHeight - 7,
+      `${Math.round(rect.right)}/${window.innerWidth}, ${Math.round(rect.bottom)}/${window.innerHeight}`);
+    window.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true }));
+    assert("点别处关掉菜单", menu() === null);
+
+    // 10) 宿主不支持 reveal：不弹空气菜单，也不吞右键
+    const saved = remote.session.openWorkspacePath;
+    delete remote.session.openWorkspacePath;
+    const evNoHost = rightClick($("link-md"));
+    assert("宿主不支持 reveal 时不弹菜单、不吞右键", menu() === null && evNoHost.defaultPrevented === false);
+    remote.session.openWorkspacePath = saved;
+
+    // 11) 关闭插件：一切撤掉
+    for (const cleanup of cleanups) cleanup();
+    await sleep(40);
+    assert("卸载后样式撤掉", document.getElementById("dsh-azure-filelink-menu-style") === null);
+    rightClick($("link-md"));
+    assert("卸载后右键不再弹菜单", menu() === null);
+
+    await report(steps.every((step) => step.ok));
+  } catch (error) {
+    assert("脚本异常：" + (error && error.stack || error), false);
+    await report(false);
+  }
+})();
+</script>
+</body>
+</html>

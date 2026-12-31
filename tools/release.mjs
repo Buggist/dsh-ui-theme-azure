@@ -5,7 +5,7 @@
  *
  * ## 自包含是什么意思，为什么必须这样
  *
- * 组合包对八个组件的依赖，在仓库里写的是相对 `file:./dists/<包>-<版本>.tgz`——
+ * 组合包对各组件的依赖，在仓库里写的是相对 `file:./dists/<包>-<版本>.tgz`——
  * 这样「clone 下来、在插件页粘 `file:<clone 目录>` 安装」在任何机器上都成立
  * （pnpm 会把目录里声明的组件 tarball 一并装进 profile）。
  *
@@ -14,7 +14,7 @@
  * 走 `github:` / `git+https:` 安装同样在同一个地方失败。
  *
  * 所以这个脚本在发版时把「解包 + 把组件放进包里」这一步**替用户做了**：
- * 产出的 tgz 里带 `node_modules/dsh-ui-theme-azure-{八个组件}`，依赖声明变成版本号，
+ * 产出的 tgz 里带 `node_modules/dsh-ui-theme-azure-{各组件}`，依赖声明变成版本号，
  * 并加上 npm 的 `bundledDependencies`。pnpm 会直接使用包内副本，不联网、不查 registry，
  * 于是「拖进对话框点安装」在任意机器上都能成功。
  *
@@ -24,7 +24,7 @@
  *
  * ## 做的事
  *
- *   1. 八个组件 package.json 的 version 对齐；
+ *   1. 各组件 package.json 的 version 对齐；
  *   2. plugin-drop / plugin-uninstall / file-drag 里诊断用的版本字符串一起对齐；
  *   3. 每个组件 npm pack 到 <项目>/dists/（仓库里 file: 依赖要用）；
  *   4. 清掉旧版本的 tarball（仓库只保留当前一套）；
@@ -41,7 +41,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const project = path.resolve(here, "..");
 const version = process.argv[2];
 const destination = process.argv[3] ?? path.resolve(project, "..");
-const COMPONENTS = ["sidebar", "composer", "compact", "image-menu", "plugin-drop", "plugin-uninstall", "motion", "file-drag", "session-delete", "send-keymap"];
+const COMPONENTS = ["sidebar", "composer", "compact", "image-menu", "plugin-drop", "plugin-uninstall", "motion", "file-drag", "session-delete", "send-keymap", "sidebar-tabs", "file-link-menu"];
 /** 直接调 npm-cli.js：npm.cmd 在别的 cwd 里会按相对路径找自己，不可靠。 */
 /**
  * npm CLI 的位置：优先用 `DSH_AZURE_NPM_CLI`，否则按运行本脚本那个 node 的同级目录找。
@@ -91,7 +91,7 @@ for (const name of COMPONENTS) {
 }
 
 // 诊断里也写着自己的版本号，一起对齐，避免两处漂移
-for (const name of ["plugin-drop", "plugin-uninstall", "file-drag", "session-delete"]) {
+for (const name of ["plugin-drop", "plugin-uninstall", "file-drag", "session-delete", "send-keymap", "sidebar-tabs", "file-link-menu"]) {
 	const clientFile = path.join(project, "components", name, "lib", "client.js");
 	if (!fs.existsSync(clientFile)) continue;
 	const clientSource = fs.readFileSync(clientFile, "utf8");

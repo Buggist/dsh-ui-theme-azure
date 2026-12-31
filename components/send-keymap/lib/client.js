@@ -30,7 +30,7 @@ window.__ModuleLoader__.load({
 
 			const PLUGIN_ID = "dsh-ui-theme-azure-send-keymap";
 			/** 诊断里记的版本号（tools/release.mjs 会跟着发版一起改）。 */
-			const VERSION = "3.12.0";
+			const VERSION = "3.13.0";
 			const DIAG_KEY = "dsh:send-keymap:diag";
 
 			/** 发送按钮的 aria-label（中文 / 英文，含排队与插话两种形态）。 */
